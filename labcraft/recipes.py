@@ -1,0 +1,192 @@
+"""Plot recipe navigation, persistence and layer restoration."""
+import json
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+    QInputDialog, QLineEdit, QMessageBox, QStyle, QTreeWidgetItem,
+)
+
+from . import plotting as pl
+from .browser import BIN
+from .history import editing
+
+
+class Recipes:
+    def recipe_folders(self):
+        return [p for p in self.cat.dirs if p.is_relative_to(self.cat.recipes)]
+
+    def show_recipes(self,reveal=False):
+        paths=[]
+        for folder in self.recipe_folders():
+            if folder not in self.nodes or folder.resolve()!=folder: continue
+            paths.extend(sorted((p for p in folder.glob('*.json') if p.is_file() and not p.is_symlink()),
+                                key=lambda p:p.name.casefold()))
+        for path in self.recipe_items.keys()-set(paths):
+            node=self.recipe_items.pop(path)
+            node.parent().removeChild(node)
+        for path in paths:
+            if path not in self.recipe_items:
+                node=QTreeWidgetItem(self.nodes[path.parent],[path.stem])
+                node.setToolTip(0,str(path))
+                node.setData(0,Qt.UserRole+1,str(path))
+                node.setFlags((node.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
+                node.setIcon(0,self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
+                self.recipe_items[path]=node
+            node=self.recipe_items[path]
+            font=node.font(0)
+            font.setBold(path==self.current_recipe)
+            node.setFont(0,font)
+        if reveal and self.cat.recipes in self.nodes:
+            self.nodes[self.cat.recipes].setExpanded(True)
+            if self.current_recipe in self.recipe_items:
+                node=self.recipe_items[self.current_recipe].parent()
+                while node:
+                    node.setExpanded(True)
+                    node=node.parent()
+
+    def recipe_destination(self,path):
+        folders=self.recipe_folders()
+        selected=self.folder_for(self.tree.currentItem())
+        default=selected if selected in folders else path.parent if path and path.parent in folders else self.cat.recipes
+        dialog=QDialog(self)
+        dialog.setWindowTitle('绘图方案另存为' if path else '保存绘图方案')
+        dialog.setMinimumWidth(420)
+        form=QFormLayout(dialog)
+        name=QLineEdit(path.stem+' 副本' if path else '')
+        name.selectAll()
+        form.addRow('方案名称',name)
+        combo=QComboBox()
+        for folder in folders:
+            combo.addItem(folder.relative_to(self.cat.root).as_posix(),folder)
+        combo.setCurrentIndex(folders.index(default))
+        form.addRow('保存位置',combo)
+        buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec(): return name.text(),combo.currentData()
+
+    def activate_node(self,item,column=0):
+        path=item.data(0,Qt.UserRole+1)
+        if path: self.load(path=path)
+        elif self.mode.value() and item.data(0,Qt.UserRole): self.add_layers([item.data(0,Qt.UserRole)])
+
+    def set_recipe(self,path):
+        self.current_recipe=path
+        self.recipe_stamp=path.stat().st_mtime_ns if path else None
+        self.title()
+        self.show_recipes(True)
+        if self.search.text(): self.filter_tree()
+
+    @editing('新建绘图')
+    def blank_plot(self):
+        if not self.cat: return
+        if self.layers and QMessageBox.question(self,'新建空白绘图','清空当前画布？未保存的修改将丢失。')!=QMessageBox.Yes: return
+        self.tree.setCurrentItem(self.nodes[self.cat.root])
+        self.mode.setValue(1)
+        self.set_recipe(None)
+        self.cfg=pl.defaults.copy()
+        self.guides.reload()
+        self.sync()
+        for k,b in self.axes.items(): b.setText(self.cfg[k])
+        self.clear_layers()
+        self.fit()
+
+    def save(self,checked=False,*,named=False):
+        rows=self.layers
+        if not rows:
+            self.statusBar().showMessage('请先选择要保存的光谱',4000)
+            return
+        path=self.current_recipe
+        if path and (not path.is_file() or path.stat().st_mtime_ns!=self.recipe_stamp):
+            named=True
+        if named or not path:
+            if not self.recipe_folders(): return self.warn('绘图方案目录不可用，请刷新项目')
+            result=self.recipe_destination(path)
+            if not result: return
+            stem,folder=result
+            stem=stem.strip().removesuffix('.json')
+            if not stem: return self.warn('请输入方案名称')
+            path=None
+        try:
+            keys=[r['id'] for r in rows]
+            recipe=dict(cfg=self.cfg,layers=self.layers,ids=keys,
+                        links=self.cat.identities(keys),project=self.cat.uid)
+            state=self.snapshot()
+            previous=json.loads(path.read_text(encoding='utf8')) if path else None
+            if path:
+                self.cat.replace_recipe(path,recipe,self.recipe_stamp)
+            else:
+                path=self.cat.write_recipe(stem,recipe,folder)
+            self.set_recipe(path)
+            self.record_output(path,previous,state)
+            self.statusBar().showMessage(f'已保存至 {path}',6000)
+            return path
+        except Exception as exc: self.warn(exc)
+
+    @editing('打开方案')
+    def load(self,checked=False,*,path=None):
+        if not self.cat: return
+        path=path or QFileDialog.getOpenFileName(self,'加载方案',str(self.cat.recipes),'JSON (*.json)')[0]
+        if path:
+            try:
+                recipe=json.loads(Path(path).read_text(encoding='utf8'))
+                if recipe.get('project')!=self.cat.uid: return self.warn('请先打开对应项目')
+                if len(recipe.get('layers',recipe.get('ids',[])))>self.max_layers:
+                    return self.warn(f'方案超过 {self.max_layers} 层，请先在“编辑 → 首选项”调高上限。')
+                mapping=self.cat.recipe_paths(recipe.get('links'))
+                self.cfg={**pl.defaults,**recipe['cfg']}
+                self.cfg.pop('norm',None)
+                self.cfg.pop('step',None)
+                self.cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(self.cfg['mode'],self.cfg['mode'])
+                self.layers=recipe.get('layers',[])
+                if 'layers' not in recipe:
+                    for i,key in enumerate(recipe['ids']):
+                        layer=self.new_layer(key,i)
+                        layer.update(x=recipe.get('x',0),y=recipe.get('y',1))
+                        self.layers.append(layer)
+                for layer in self.layers:
+                    layer['id']=mapping.get(layer['id'],layer['id'])
+                self.guides.reload()
+                self.sync()
+                for k,b in self.axes.items(): b.setText(self.cfg[k])
+                for k,boxes in self.ranges.items():
+                    for b,v in zip(boxes,(self.cfg[k+'r'] or ',').split(',')): b.setText(v)
+                if self.tree.currentItem() and self.tree.currentItem().data(0,BIN):
+                    self.tree.setCurrentItem(self.nodes[self.cat.root])
+                self.mode.setValue(1)
+                self.render_layers(0)
+                path=Path(path).resolve()
+                self.set_recipe(path if path.parent in self.recipe_folders() and path.suffix.lower()==".json" else None)
+            except Exception as exc: self.warn(exc)
+
+    def rename_scheme(self,item):
+        if not self.finish_meta(): return
+        old=Path(item.data(0,Qt.UserRole+1))
+        name,ok=QInputDialog.getText(self,'重命名绘图方案','方案名称',text=old.stem)
+        if not ok: return
+        try:
+            new=self.cat.rename_recipe(old,name)
+            if new.name==old.name: return
+            saved=new.read_bytes()
+            def reverse():
+                if not new.is_file() or new.read_bytes()!=saved:
+                    raise ValueError('方案已被修改或移动，不能撤回重命名')
+                self.cat.rename_recipe(new,old.name)
+                self.recipe_renamed(new,old)
+            self.remember('重命名绘图方案',inverse=reverse)
+            self.recipe_renamed(old,new)
+        except Exception as exc: self.warn(exc)
+
+    def recipe_renamed(self,old,new):
+        if self.current_recipe==old:
+            self.current_recipe=new
+            self.title()
+        node=self.recipe_items.pop(old,None)
+        if node: node.parent().removeChild(node)
+        self.show_recipes(True)
+        if self.search.text(): self.search.clear()
+        self.tree.setCurrentItem(self.recipe_items[new])
+        self.tree.scrollToItem(self.recipe_items[new])

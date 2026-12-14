@@ -1,0 +1,408 @@
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+                                QLineEdit, QPushButton, QMessageBox, QFormLayout, QSpinBox,
+                                QDoubleSpinBox, QFrame, QWidget, QCheckBox)
+from .spectra import decode_table, parse
+
+
+def detect(x,y,lo,hi,size,factor,direction="both"):
+    valid=np.isfinite(x)&np.isfinite(y)&(x>=lo)&(x<=hi)
+    idx=np.flatnonzero(valid)
+    # Exclude the candidate itself and compute every replacement from the original.
+    sums=np.r_[np.longdouble(0),np.cumsum(np.where(valid,y,0),dtype=np.longdouble)]
+    counts=np.r_[0,np.cumsum(valid)]
+    left=np.maximum(0,idx-size//2)
+    right=np.minimum(len(x),idx+size//2+1)
+    count=counts[right]-counts[left]-1
+    mean=np.asarray((sums[right]-sums[left]-y[idx])/np.maximum(count,1),float)
+    eligible=(count>=2)&np.isfinite(mean)&(mean>=0)
+    high=eligible&(y[idx]>mean*factor)
+    low=eligible&(y[idx]<mean/factor)
+    if direction=='high': low[:]=False
+    if direction=='low': high[:]=False
+    # A single large spike can inflate the mean and make normal neighbours look low.
+    for j in np.flatnonzero(high|low):
+        window=slice(left[j],right[j])
+        mask=valid[window].copy()
+        mask[idx[j]-left[j]]=False
+        neighbours=y[window][mask]
+        if high[j]:
+            high[j]=np.count_nonzero(neighbours<y[idx[j]]/factor)*2>count[j]
+            continue
+        threshold=max(0.,float(y[idx[j]])*factor)
+        low[j]=np.count_nonzero(neighbours>threshold)*2>count[j] or np.all(neighbours==0)
+    hit=high|low
+    return idx[hit],mean[hit]
+
+
+def local_detect(x,y,lo,hi,size,factor,direction='both'):
+    """Compare to neighbouring median and scaled median absolute deviation."""
+    valid=np.isfinite(x)&np.isfinite(y)&(x>=lo)&(x<=hi)
+    radius=size//2
+    offsets=np.r_[-radius:0,1:radius+1]
+    points=np.flatnonzero(valid)
+    hits=[]
+    step=max(1,150000//size)
+    for start in range(0,len(points),step):
+        center=points[start:start+step]
+        rows=center[:,None]+offsets
+        inside=(rows>=0)&(rows<len(y))
+        rows=rows.clip(0,len(y)-1)
+        ok=inside&valid[rows]
+        enough=(ok.sum(axis=1)>=2)&ok[:,:radius].any(axis=1)&ok[:,radius:].any(axis=1)
+        if not enough.any(): continue
+        center=center[enough]
+        values=np.where(ok[enough],y[rows[enough]],np.nan)
+        base=np.nanmedian(values,axis=1)
+        spread=1.4826*np.nanmedian(abs(values-base[:,None]),axis=1)
+        delta=y[center]-base
+        limit=factor*spread
+        above=(delta>limit)&(direction!='low')
+        below=(delta< -limit)&(direction!='high')
+        # Require agreement on both sides to avoid flagging a smooth slope.
+        for side in (values[:,:radius],values[:,radius:]):
+            mid=np.nanmedian(side,axis=1)
+            above&=y[center]>mid
+            below&=y[center]<mid
+        hits.extend(center[above|below])
+    return replacements(x,y,lo,hi,size,hits)
+
+
+def replacements(x,y,lo,hi,size,selected):
+    valid=np.isfinite(x)&np.isfinite(y)&(x>=lo)&(x<=hi)
+    idx=np.array(sorted(selected),dtype=int)
+    idx=idx[valid[idx]]
+    valid[idx]=False
+    left=np.maximum(0,idx-size//2)
+    right=np.minimum(len(x),idx+size//2+1)
+    sums=np.r_[0.,np.cumsum(np.where(valid,y,0),dtype=float)]
+    counts=np.r_[0,np.cumsum(valid)]
+    n=counts[right]-counts[left]
+    usable=n>=2
+    return idx[usable],(sums[right[usable]]-sums[left[usable]])/n[usable]
+
+
+class Document:
+    def __init__(self,raw):
+        self.raw=raw
+        for self.encoding in ('utf-8-sig' if raw.startswith(b'\xef\xbb\xbf') else 'utf8','gb18030'):
+            try:
+                self.text=raw.decode(self.encoding)
+                if self.text.encode(self.encoding)==raw: break
+            except UnicodeError: pass
+        else: raise ValueError('无法无损保留文件编码，未处理')
+        self.labels,self.data,self.cols,self.rows=decode_table(self.text,True)
+        if len(self.cols)<2: raise ValueError('需要至少两列数值')
+
+    def changed(self,col,indices,means):
+        chunks=[]
+        cursor=0
+        for i,value in zip(indices,means):
+            start,line=self.rows[i]
+            # Match the same separators as the spectrum reader, preserving all other bytes.
+            delim=r'[,;\t]' if any(c in line for c in ',;\t') else r'\s+'
+            body=line.strip()
+            parts=re.split(delim,body)
+            k=self.cols[col]
+            token=parts[k].strip(' "')
+            if float(token)!=self.data[i,col]: raise ValueError('数据列未对齐')
+            offset=sum(len(v) for v in parts[:k])+sum(len(v) for v in re.findall(delim,body)[:k])
+            pos=start+len(line)-len(line.lstrip())+offset+parts[k].index(token)
+            chunks.extend((self.text[cursor:pos],repr(float(value))))
+            cursor=pos+len(token)
+        return (''.join(chunks)+self.text[cursor:]).encode(self.encoding)
+
+
+def check(path,expected):
+    if path.resolve()!=path or path.is_symlink() or path.read_bytes()!=expected:
+        raise ValueError('文件已移动或内容已改变，请刷新后重试')
+
+
+def replace(path,expected,new):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        tmp=Path(f.name)
+        try:
+            f.write(new)
+            f.flush()
+            os.fsync(f.fileno())
+        except Exception:
+            f.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        check(path,expected)
+        os.replace(tmp,path)
+        parse.cache_clear()
+    finally: tmp.unlink(missing_ok=True)
+
+
+class CleanDialog(QDialog):
+    def __init__(self,host,path,doc):
+        super().__init__(host)
+        self.doc=doc
+        self.setWindowTitle('去除宇宙射线 / 异常点 · '+path.name)
+        self.resize(1020,590)
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(18,16,18,16)
+        layout.setSpacing(12)
+        top=QHBoxLayout()
+        layout.addLayout(top)
+        title=QLabel(path.name)
+        title.setTextFormat(pg.QtCore.Qt.PlainText)
+        title.setStyleSheet('font-size:16px;font-weight:600;color:#18364a')
+        top.addWidget(title,1)
+        self.compare=QComboBox()
+        self.compare.addItems(['前后叠加','仅原始','仅修复后'])
+        top.addWidget(QLabel('对比预览'))
+        top.addWidget(self.compare)
+        body=QHBoxLayout()
+        body.setSpacing(16)
+        layout.addLayout(body,1)
+        left=QVBoxLayout()
+        body.addLayout(left,1)
+        graph=pg.PlotWidget(background='w',enableMenu=False)
+        self.graph=graph
+        left.addWidget(graph,1)
+        left.addWidget(QLabel('拖动蓝色选区调整范围    ·    橙色高点    ·    紫色低点    ·    青色修复曲线'))
+        graph.setMouseEnabled(x=False,y=False)
+        graph.hideButtons()
+        graph.showGrid(x=True,y=True,alpha=.12)
+        self.raw=graph.plot(pen=pg.mkPen('#899bad',width=1.5))
+        self.corrected=graph.plot(pen=pg.mkPen('#007d86',width=1.8))
+        self.markers=graph.plot(pen=None,symbol='o',symbolBrush='#db5128',symbolSize=8)
+        self.low_markers=graph.plot(pen=None,symbol='t',symbolBrush='#843ec7',symbolSize=10)
+        self.region=pg.LinearRegionItem(brush='#3599ed22')
+        self.region.setZValue(-1)
+        graph.addItem(self.region,ignoreBounds=True)
+        panel=QFrame()
+        panel.setFixedWidth(264)
+        body.addWidget(panel)
+        controls=QVBoxLayout(panel)
+        controls.setContentsMargins(4,6,4,6)
+        controls.setSpacing(6)
+        controls.addWidget(QLabel('<b>处理范围</b>'))
+        form=QFormLayout()
+        controls.addLayout(form)
+        self.x,self.y=QComboBox(),QComboBox()
+        self.lo,self.hi=QLineEdit(),QLineEdit()
+        for box in (self.x,self.y):
+            box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.addItems(doc.labels)
+        self.y.setCurrentIndex(1)
+        for name,field in [('X 轴',self.x),('处理列',self.y),('起点',self.lo),('终点',self.hi)]:
+            form.addRow(name,field)
+        self.focus=QCheckBox('放大选区')
+        controls.addWidget(self.focus)
+        controls.addWidget(QLabel('<b>异常点检测</b>'))
+        settings=QFormLayout()
+        controls.addLayout(settings)
+        self.window_points=QSpinBox()
+        self.window_points.setRange(3,10001)
+        self.window_points.setSingleStep(2)
+        self.window_points.setValue(host.window_size)
+        self.window_points.editingFinished.connect(lambda:self.window_points.setValue(self.window_points.value()|1))
+        self.multiplier=QDoubleSpinBox()
+        self.multiplier.setRange(1.01,100000)
+        self.multiplier.setValue(host.factor)
+        self.multiplier.setSingleStep(.1)
+        self.direction=QComboBox()
+        self.direction.addItems(['异常高值和低值','仅异常高值','仅异常低值'])
+        self.method=QComboBox()
+        self.method.addItems(['均值倍数','局部波动（MAD）','手动点选'])
+        self.picked=set()
+        graph.scene().sigMouseClicked.connect(self.pick_point)
+        settings.addRow('检测方法',self.method)
+        settings.addRow('检测对象',self.direction)
+        settings.addRow('窗口大小（点）',self.window_points)
+        settings.addRow('阈值倍数',self.multiplier)
+        hint=QLabel('高值超过均值 × 倍数，低值低于均值 ÷ 倍数。参数仅本次生效。')
+        hint.setWordWrap(True)
+        self.hint=hint
+        controls.addWidget(hint)
+        self.status=QLabel()
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet('background:#e4f3f4;color:#006575;padding:10px;border-radius:5px')
+        controls.addWidget(self.status)
+        controls.addStretch()
+        reset=QPushButton('重置选区和参数')
+        reset.setAutoDefault(False)
+        controls.addWidget(reset)
+        def defaults():
+            self.window_points.setValue(host.window_size)
+            self.multiplier.setValue(host.factor)
+            self.picked.clear()
+            self.method.setCurrentIndex(0)
+            self.direction.setCurrentIndex(0)
+            self.focus.setChecked(False)
+            self.reset_region()
+        reset.clicked.connect(defaults)
+        bottom=QHBoxLayout()
+        layout.addLayout(bottom)
+        bottom.addWidget(QLabel('当前仅预览。确认后将修改原文件，可按 Ctrl+Z 撤回。'),1)
+        self.apply=QPushButton('确定并写回原文件')
+        self.apply.setStyleSheet('QPushButton{background:#006d80;color:white;padding:7px 16px;border-radius:5px} QPushButton:disabled{background:#bacbd1}')
+        cancel=QPushButton('取消')
+        for b in (cancel,self.apply):
+            b.setAutoDefault(False)
+            bottom.addWidget(b)
+        for signal in (self.window_points.valueChanged,self.multiplier.valueChanged,
+                       self.direction.currentIndexChanged,self.compare.currentIndexChanged,self.focus.toggled):
+            signal.connect(self.from_fields)
+        cancel.clicked.connect(self.reject)
+        self.apply.clicked.connect(self.accept)
+        self.region.sigRegionChanged.connect(self.from_plot)
+        for field in (self.lo,self.hi): field.textChanged.connect(self.from_fields)
+        self.x.currentIndexChanged.connect(self.reset_region)
+        self.y.currentIndexChanged.connect(self.clear_picks)
+        self.method.currentIndexChanged.connect(self.clear_picks)
+        self.reset_region()
+
+    def clear_picks(self):
+        self.picked.clear()
+        self.from_fields()
+
+    def pick_point(self,event):
+        if self.method.currentIndex()!=2 or event.button()!=pg.QtCore.Qt.LeftButton: return
+        view=self.graph.getViewBox()
+        if not view.sceneBoundingRect().contains(event.scenePos()): return
+        pos=view.mapSceneToView(event.scenePos())
+        dx,dy=view.viewPixelSize()
+        if not dx or not dy: return
+        x,y=self.doc.data[:,self.x.currentIndex()],self.doc.data[:,self.y.currentIndex()]
+        lo,hi=self.region.getRegion()
+        distance=np.hypot((x-pos.x())/dx,(y-pos.y())/dy)
+        candidates=np.flatnonzero((x>=lo)&(x<=hi)&(distance<=14))
+        if not len(candidates): return
+        k=int(candidates[np.argmin(distance[candidates])])
+        self.picked.symmetric_difference_update({k})
+        self.from_fields()
+
+    def reset_region(self):
+        self.picked.clear()
+        x=self.doc.data[:,self.x.currentIndex()]
+        valid=x[np.isfinite(x)]
+        self.region.setRegion((valid.min(),valid.max()))
+        self.from_plot()
+
+    def from_plot(self):
+        for field,val in zip((self.lo,self.hi),self.region.getRegion()):
+            field.blockSignals(True)
+            field.setText(str(float(val)))
+            field.blockSignals(False)
+        self.preview()
+
+    def from_fields(self):
+        try:
+            lo,hi=float(self.lo.text()),float(self.hi.text())
+            if not np.isfinite([lo,hi]).all() or lo>hi: raise ValueError
+        except ValueError:
+            self.apply.setEnabled(False)
+            self.status.setText('请输入有效的 X 范围，起点不能大于终点')
+            return
+        self.region.blockSignals(True)
+        self.region.setRegion((lo,hi))
+        self.region.blockSignals(False)
+        self.preview()
+
+    def preview(self):
+        i,j=self.x.currentIndex(),self.y.currentIndex()
+        x,y=self.doc.data[:,i],self.doc.data[:,j]
+        method=self.method.currentIndex()
+        self.direction.setEnabled(method!=2)
+        self.multiplier.setEnabled(method!=2)
+        self.hint.setText(['高值超过均值 × 倍数，低值低于均值 ÷ 倍数。',
+                           '按邻域波动检测，适合高背景或负基线。调低倍数可提高灵敏度。',
+                           '单击选区内原始曲线上的点，再次单击取消。至少需要两个未选邻点。'][method])
+        args=(x,y,*self.region.getRegion(),self.window_points.value()|1)
+        if method==2:
+            self.idx,self.means=replacements(*args,self.picked)
+        else:
+            fn=local_detect if method==1 else detect
+            self.idx,self.means=fn(*args,self.multiplier.value(),('both','high','low')[self.direction.currentIndex()])
+        corrected=y.copy()
+        corrected[self.idx]=self.means
+        self.raw.setData(x,y)
+        self.corrected.setData(x,corrected)
+        above=y[self.idx]>self.means
+        high,low=self.idx[above],self.idx[~above]
+        self.markers.setData(x[high],y[high])
+        self.low_markers.setData(x[low],y[low])
+        mode=self.compare.currentIndex()
+        self.raw.setVisible(mode!=2)
+        self.markers.setVisible(mode!=2)
+        self.low_markers.setVisible(mode!=2)
+        self.corrected.setVisible(mode!=1)
+        lo,hi=self.region.getRegion()
+        mask=np.isfinite(x)&np.isfinite(y)
+        if self.focus.isChecked(): mask&=(x>=lo)&(x<=hi)
+        if mask.any():
+            self.graph.setXRange(float(x[mask].min()),float(x[mask].max()),padding=.035)
+            shown=corrected if mode==2 else y
+            self.graph.setYRange(float(shown[mask].min()),float(shown[mask].max()),padding=.08)
+        note=f'待替换 {len(self.idx)} 点 · 高 {len(high)} / 低 {len(low)}'
+        if len(self.idx):
+            k=self.idx[0]
+            note+=f'\n首个异常点 X = {x[k]:.8g}\n{y[k]:.8g}  →  {self.means[0]:.8g}'
+        self.status.setText(note if i!=j else '请选择不同的 X 和处理列')
+        self.apply.setEnabled(i!=j and len(self.idx)>0)
+
+
+class Processing:
+    def source_path(self,key):
+        path=self.cat.path(self.cat.files[key])
+        self.cat.checked_folder(path.parent)
+        if path.is_symlink() or not path.is_file(): raise ValueError('请选择项目内的数据文件')
+        return path
+
+    def backup_data(self,key):
+        if not self.finish_meta(): return
+        try:
+            path=self.source_path(key)
+            dest=path.with_name('[backup]'+path.name)
+            data=path.read_bytes()
+            if dest.exists(): raise ValueError('同名备份已存在，请先重命名已有备份')
+            with dest.open('xb') as stream:
+                try: stream.write(data)
+                except Exception:
+                    stream.close()
+                    dest.unlink()
+                    raise
+            def reverse():
+                check(dest,data)
+                if len(self.bin_items)>=self.bin_limit: raise ValueError('回收站已满，请先调整上限')
+                self.rescan(self.cat.manage([dest]),force=True)
+            self.remember('创建数据备份',inverse=reverse)
+            meta=json.loads(self.cat.files[key]['meta'])
+            self.rescan(force=True)
+            self.cat.update([self.cat.files[dest.relative_to(self.cat.root).as_posix()]],meta)
+            self.statusBar().showMessage('已备份 · '+dest.name,5000)
+        except Exception as exc: self.warn(exc)
+
+    def clean_data(self,key):
+        if not self.finish_meta(): return
+        try:
+            path=self.source_path(key)
+            doc=Document(path.read_bytes())
+            dlg=CleanDialog(self,path,doc)
+            dlg.finished.connect(dlg.deleteLater)
+            if not dlg.exec() or not dlg.apply.isEnabled(): return
+            col=dlg.y.currentIndex()
+            msg=f'{key}\n第 {col+1} 列 · {doc.labels[col]}\n将直接替换 {len(dlg.idx)} 个点。建议先右键创建数据备份。继续写回？'
+            if QMessageBox.question(self,'修改原文件',msg,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+            new=doc.changed(col,dlg.idx,dlg.means)
+            old=doc.raw
+            replace(path,old,new)
+            def reverse():
+                replace(path,new,old)
+                self.rescan(force=True)
+            self.remember('去除异常点',inverse=reverse)
+            self.rescan(force=True)
+            self.statusBar().showMessage(f'{path.name} · 已替换 {len(dlg.idx)} 个点，可按 Ctrl+Z 撤回',6000)
+        except Exception as exc: self.warn(exc)

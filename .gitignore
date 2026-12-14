@@ -1,0 +1,23 @@
+.venv/
+.mpl/
+__pycache__/
+build/
+dist/
+*.spec
+*.sqlite*
+*.local.json
+.history/
+*.bundle
+vendor/
+
+# Workstation dependencies, test output and local projects
+.local/
+.env
+.pytest_cache/
+*.py[cod]
+*.labcraft
+*.labcraft-*
+.trash/
+绘图方案/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,206 @@
+from copy import deepcopy
+from functools import wraps
+import uuid
+import json
+import os
+
+from PySide6.QtCore import QSettings, QFile
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QDoubleSpinBox,
+                               QTabWidget, QVBoxLayout, QWidget, QLabel)
+
+
+def editing(label):
+    def decorate(fn):
+        import inspect
+        no_args=len(inspect.signature(fn).parameters)==1
+        @wraps(fn)
+        def wrapped(obj,*args,**kwargs):
+            if no_args: args=()
+            w=getattr(obj,'host',obj)
+            if not w.cat or w.recording_blocked:
+                return fn(obj,*args,**kwargs)
+            before=w.snapshot()
+            w.recording_blocked=True
+            try:
+                result=fn(obj,*args,**kwargs)
+            finally:
+                w.recording_blocked=False
+            if before[:4]!=w.snapshot()[:4]:
+                w.remember(label,before)
+            return result
+        return wrapped
+    return decorate
+
+
+class History:
+    def start_history(self):
+        self.settings=QSettings(QSettings.IniFormat,QSettings.UserScope,'LabcraftStudio','preferences')
+        self.window_size=self.settings.value('clean/window',11,type=int)
+        self.factor=self.settings.value('clean/factor',3.,type=float)
+        self.steps=self.settings.value('history/steps',10,type=int)
+        self.max_layers=self.settings.value('plot/maxLayers',10,type=int)
+        self.bin_limit=max(1,self.settings.value('files/trashLimit',100,type=int))
+        self.history=[]
+        self.recording_blocked=False
+
+    def preferences(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle('首选项')
+        dialog.setMinimumWidth(400)
+        layout=QVBoxLayout(dialog)
+        tabs=QTabWidget()
+        layout.addWidget(tabs)
+        values=[]
+        for title,label,initial,limit,tip in [
+            ('回收站','最大文件数量',self.bin_limit,100000,'按项目计数。超限时永久清理最早移入的文件，清理后撤回记录重置。'),
+            ('编辑','撤回记忆步数',self.steps,1000,'切换项目或退出时清空历史记录。'),
+            ('绘图','最大图层数量',self.max_layers,1000,'隐藏图层也计入上限。已有图层不会被删除。')]:
+            page=QWidget()
+            form=QFormLayout(page)
+            field=QSpinBox()
+            field.setRange(1,limit)
+            field.setValue(initial)
+            values.append(field)
+            form.addRow(label,field)
+            help_text=QLabel(tip)
+            help_text.setWordWrap(True)
+            form.addRow(help_text)
+            tabs.addTab(page,title)
+        page=QWidget()
+        form=QFormLayout(page)
+        window=QSpinBox()
+        window.setRange(3,10001)
+        window.setSingleStep(2)
+        window.setValue(self.window_size)
+        factor=QDoubleSpinBox()
+        factor.setRange(1.01,100000)
+        factor.setValue(self.factor)
+        form.addRow('窗口大小（点）',window)
+        form.addRow('平均值倍数',factor)
+        hint=QLabel('去除宇宙射线 / 异常点。窗口包含中心点，计算均值时排除该点。偶数窗口向上取为奇数。')
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        tabs.addTab(page,'数据处理')
+        values.extend([window,factor])
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(lambda:[v.setValue(d) for v,d in zip(values,[100,10,10,11,3])])
+        layout.addWidget(buttons)
+        if dialog.exec():
+            limit,steps,layers,size,factor=[f.value() for f in values]
+            if self.cat and limit<len(self.bin_items):
+                from PySide6.QtWidgets import QMessageBox
+                if QMessageBox.question(self,'永久清理',f'将永久清理 {len(self.bin_items)-limit} 个最早移入的文件，继续？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+                self.bin_limit=limit
+                self.trim_bin()
+                self.rescan(force=True)
+            self.bin_limit,self.steps,self.max_layers=limit,steps,layers
+            self.settings.setValue('files/trashLimit',self.bin_limit)
+            self.settings.setValue('history/steps',self.steps)
+            self.settings.setValue('plot/maxLayers',self.max_layers)
+            self.window_size,self.factor=size|1,factor
+            self.settings.setValue('clean/window',self.window_size)
+            self.settings.setValue('clean/factor',factor)
+            self.settings.sync()
+            if self.settings.status()!=QSettings.NoError:
+                self.warn('无法写入首选项，设置仅在本次运行期间生效')
+            self.history=self.history[-self.steps:]
+            self.history_label()
+
+    def view_ranges(self):
+        return [(p.vb.viewRange(),self.right_views[p].viewRange()[1] if p in self.right_views else None)
+                for p in self.plots]
+
+    def restore_view(self,ranges):
+        for plot,((x,y),right) in zip(self.plots,ranges):
+            plot.vb.setRange(xRange=x,yRange=y,padding=0)
+            if right and plot in self.right_views:
+                self.right_views[plot].setYRange(*right,padding=0)
+
+    def snapshot(self):
+        return deepcopy((self.cfg,self.layers,self.current_recipe,self.stack.currentRow(),self.view_ranges()))
+
+    def remember(self,label,state=None,inverse=None):
+        if self.recording_blocked: return
+        self.history.append((label,state,inverse))
+        del self.history[:-self.steps]
+        self.history_label()
+
+    def history_label(self):
+        self.undo_action.setEnabled(bool(self.history))
+        self.undo_action.setToolTip('撤回 '+(self.history[-1][0] if self.history else '')+'  Ctrl+Z')
+
+    def undo(self):
+        if not self.finish_meta() or not self.history: return
+        label,state,inverse=self.history[-1]
+        self.recording_blocked=True
+        try:
+            if inverse: inverse()
+            if state:
+                self.cfg,self.layers,path,index,ranges=deepcopy(state)
+                self.set_recipe(path if path and path.is_file() else None)
+                self.sync()
+                for k,b in self.axes.items(): b.setText(self.cfg[k])
+                self.guides.reload()
+                self.render_layers(index)
+                self.restore_view(ranges)
+            self.history.pop()
+            self.history_label()
+            self.statusBar().showMessage('已撤回 · '+label,3500)
+        except Exception as exc:
+            self.warn(f'无法撤回 {label}：{exc}')
+        finally:
+            self.recording_blocked=False
+
+    def reverse_metadata(self,values):
+        with self.cat.db:
+            for key,value in values.items():
+                self.cat.db.execute('insert or replace into notes values(?,?)',(os.path.normcase(key),value))
+        for key,value in values.items():
+            if key in self.cat.files: self.cat.files[key]['meta']=value
+        self.search_cache.clear()
+        self.refresh()
+
+    def record_move(self,paths,changes,trash,restore):
+        if self.recording_blocked or not paths: return
+        rev={v:k for k,v in paths.items()}
+        mapping={v:k for k,v in changes.items()}
+        root=self.cat.root
+        def reverse():
+            for old,new in rev.items():
+                a,b=root/old,root/new
+                if (not a.exists() or os.path.lexists(b) or a.resolve()!=a or b.resolve()!=b
+                        or not b.is_relative_to(root) or not a.is_relative_to(root)):
+                    raise ValueError('路径变化或原位置已有同名项，未覆盖')
+                if restore: b.parent.mkdir(parents=True,exist_ok=True)
+            self.cat.relocate(rev,mapping,trash=restore,restore=trash)
+            self.rescan(mapping)
+        self.remember('删除' if trash else '还原' if restore else '移动或重命名',self.snapshot(),reverse)
+        if self.current_recipe:
+            for old,new in paths.items():
+                if self.current_recipe.is_relative_to(root/old):
+                    self.current_recipe=None if trash else root/new/self.current_recipe.relative_to(root/old)
+                    self.title()
+                    break
+
+    def record_output(self,path,previous=None,state=None):
+        stamp=path.stat().st_mtime_ns
+        saved=json.loads(path.read_text(encoding='utf8')) if state else None
+        def reverse():
+            if not path.is_file() or path.is_symlink() or path.resolve()!=path:
+                raise ValueError('文件已被外部修改或移动')
+            if (state and json.loads(path.read_text(encoding='utf8'))!=saved) or (not state and path.stat().st_mtime_ns!=stamp):
+                raise ValueError('文件已被外部修改或移动')
+            if previous is not None:
+                self.cat.replace_recipe(path,previous,path.stat().st_mtime_ns)
+            elif state:
+                recycle=self.cat.root/'.trash'
+                if recycle.resolve()!=recycle: raise ValueError('回收目录异常')
+                dest=recycle/uuid.uuid4().hex
+                dest.mkdir(parents=True)
+                path.rename(dest/path.name)
+            elif not QFile.moveToTrash(str(path))[0]:
+                raise OSError('系统回收站不可用，已保留文件')
+            self.show_recipes()
+        self.remember('保存方案' if state else '导出图形',state,reverse)

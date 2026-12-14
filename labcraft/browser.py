@@ -1,0 +1,373 @@
+from pathlib import Path
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThreadPool, QSize, Signal
+from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QDesktopServices
+from PySide6.QtCore import QUrl
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+    QListWidgetItem, QListView, QTableView, QStackedWidget, QTabWidget, QSlider,
+    QToolButton, QMenu, QInputDialog)
+from .spectra import Bus, Thumb, read
+
+BIN=Qt.UserRole+2
+
+
+class Switch(QSlider):
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.setRange(0,1)
+        self.setFixedSize(54,26)
+        self.setStyleSheet("""
+            QSlider::groove:horizontal {height:22px;background:#16778a;border-radius:11px}
+            QSlider::handle:horizontal {width:18px;background:white;border-radius:9px;margin:2px}
+        """)
+
+    def mousePressEvent(self,event):
+        self.setValue(int(event.position().x()>=self.width()/2))
+
+    def mouseMoveEvent(self,event):
+        if event.buttons() & Qt.LeftButton:
+            self.setValue(int(event.position().x()>=self.width()/2))
+
+
+class Numbers(QAbstractTableModel):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.labels=[]
+        self.array=np.empty((0,0))
+
+    def load(self,labels,array):
+        self.beginResetModel()
+        self.labels,self.array=labels,array
+        self.endResetModel()
+
+    def rowCount(self,parent=QModelIndex()): return len(self.array)
+    def columnCount(self,parent=QModelIndex()): return len(self.labels)
+
+    def data(self,index,role):
+        if role==Qt.DisplayRole and index.isValid():
+            return str(self.array[index.row(),index.column()])
+
+    def headerData(self,i,orientation,role):
+        if role==Qt.DisplayRole:
+            return self.labels[i] if orientation==Qt.Horizontal else str(i+1)
+
+
+class Browser(QWidget):
+    def __init__(self,host):
+        super().__init__()
+        self.host=host
+        self.pool=QThreadPool(self)
+        self.pool.setMaxThreadCount(3)
+        self.bus=Bus(self)
+        self.bus.ready.connect(self.thumb)
+        self.generation=0
+        layout=QVBoxLayout(self)
+        self.title=QLabel('打开项目后，选择文件夹浏览光谱')
+        self.title.setTextFormat(Qt.PlainText)
+        self.title.setWordWrap(True)
+        header=QHBoxLayout()
+        self.back=QToolButton()
+        self.back.setText('‹ 返回缩略图')
+        self.back.hide()
+        self.back.clicked.connect(self.return_gallery)
+        header.addWidget(self.back)
+        header.addWidget(self.title,1)
+        layout.addLayout(header)
+        self.entries=[]
+        self.more=None
+        self.gallery_title=''
+
+        self.pages=QStackedWidget()
+        layout.addWidget(self.pages)
+        self.gallery=QListWidget()
+        self.gallery.setViewMode(QListView.IconMode)
+        self.gallery.setMovement(QListView.Static)
+        self.gallery.setResizeMode(QListView.Adjust)
+        self.gallery.setIconSize(QSize(196,110))
+        self.gallery.setGridSize(QSize(220,155))
+        self.gallery.setUniformItemSizes(True)
+        self.gallery.setWordWrap(False)
+        self.gallery.itemSelectionChanged.connect(self.selection)
+        self.gallery.itemClicked.connect(self.click)
+        self.gallery.itemDoubleClicked.connect(self.enlarge)
+        self.gallery.setStyleSheet("""
+            QListWidget::item {border:2px solid transparent;border-radius:6px;padding:4px}
+            QListWidget::item:hover {background:#edf6fa}
+            QListWidget::item:selected {border-color:#087c93;background:#d9f0f6;color:#12546c}
+        """)
+        self.gallery.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.gallery.customContextMenuRequested.connect(self.context)
+        self.pages.addWidget(self.gallery)
+        self.details=QTabWidget()
+        self.pages.addWidget(self.details)
+        from .layers import FixedView, frame_plot
+        self.plot=pg.PlotWidget(viewBox=FixedView(),enableMenu=False)
+        frame_plot(self.plot)
+        self.plot.showGrid(x=True,y=True,alpha=.14)
+        self.details.addTab(self.plot,'曲线')
+        table=QTableView()
+        self.model=Numbers(table)
+        table.setModel(self.model)
+        table.horizontalHeader().setDefaultSectionSize(145)
+        table.setAlternatingRowColors(True)
+        self.details.addTab(table,'数据表')
+        self.raw=QLabel()
+        self.raw.setTextFormat(Qt.PlainText)
+        self.raw.setWordWrap(True)
+        self.pages.addWidget(self.raw)
+
+    def cancel(self):
+        self.generation+=1
+        self.pool.clear()
+
+    def thumb(self,generation,i,image,error):
+        if generation!=self.generation: return
+        item=self.gallery.item(i)
+        if item:
+            item.setIcon(QIcon(QPixmap.fromImage(image)))
+            if error: item.setToolTip(error)
+
+    def selection(self):
+        items=self.gallery.selectedItems()
+        if not items or not self.host.cat: return
+        node=self.host.preview_node(items[0].data(Qt.UserRole))
+        if not node: return
+        if not self.host.finish_meta():
+            self.gallery.blockSignals(True)
+            if self.host.meta_rows: self.focus_key(self.host.meta_rows[0]['id'])
+            self.gallery.blockSignals(False)
+            return
+        # Link the tree and inspector without activating the full-size preview.
+        tree=self.host.tree
+        tree.blockSignals(True)
+        tree.clearSelection()
+        tree.setCurrentItem(node)
+        node.setSelected(True)
+        tree.blockSignals(False)
+        self.host.inspect()
+
+    def click(self,item):
+        if item is self.more:
+            self.gallery.takeItem(self.gallery.row(item))
+            self.more=None
+            self.append_entries(len(self.entries))
+            self.update_title()
+
+    def enlarge(self,item):
+        key=item.data(Qt.UserRole)
+        if not key or not self.host.finish_meta(): return
+        self.gallery.setCurrentItem(item)
+        self.details.setCurrentIndex(0)
+        name=self.host.recycled.get(key,key)
+        self.file(self.host.cat.root/key,name,from_gallery=True)
+
+    def return_gallery(self):
+        self.pages.setCurrentWidget(self.gallery)
+        self.back.hide()
+        self.update_title()
+        self.gallery.setFocus()
+
+    def locate(self,key):
+        parent=self.host.items[key].parent()
+        self.host.tree.setCurrentItem(parent)
+        parent.setExpanded(True)
+        self.host.tree.scrollToItem(self.host.items[key])
+        # This file was already revealed in the previous gallery.
+        if self.more and not any(k==key for k,_ in self.entries[:14]):
+            self.click(self.more)
+        self.focus_key(key)
+
+    def focus_key(self,key):
+        for i in range(self.gallery.count()):
+            item=self.gallery.item(i)
+            if item.data(Qt.UserRole)==key:
+                self.gallery.setCurrentItem(item)
+                self.gallery.scrollToItem(item)
+                return
+
+    def analyze(self,key):
+        if not self.host.finish_meta(): return
+        if key not in self.host.cat.files: return
+        self.host.add_layers([key])
+
+    def context(self,pos):
+        item=self.gallery.itemAt(pos)
+        if not item or item is self.more: return
+        if not item.isSelected(): self.gallery.setCurrentItem(item)
+        key=item.data(Qt.UserRole)
+        node=self.host.preview_node(key)
+        if not node: return
+        menu=QMenu(self)
+        menu.addAction('放大预览',lambda:self.enlarge(item))
+        if not node.data(0,BIN):
+            folder=(self.host.cat.root/key).parent
+            menu.addAction('进入所在目录',lambda:self.locate(key))
+            menu.addAction('在资源管理器中打开',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+            menu.addSeparator()
+            menu.addAction('进入分析模式',lambda:self.analyze(key))
+        self.host.preview_actions(menu,node,[i.data(Qt.UserRole) for i in self.gallery.selectedItems()])
+        menu.exec(self.gallery.viewport().mapToGlobal(pos))
+
+    def update_title(self):
+        total=len(self.entries)
+        shown=min(14,total) if self.more else total
+        self.title.setText(f'{self.gallery_title}    /    已显示 {shown} / {total} 个文件')
+
+    def folder(self,title,entries):
+        from collections import Counter
+        self.cancel()
+        self.back.hide()
+        self.gallery_title=title
+        self.entries=entries
+        self.names=Counter(p.name for _,p in entries)
+        self.pages.setCurrentWidget(self.gallery)
+        self.gallery.clear()
+        recycling=bool(entries and entries[0][0] in self.host.bin_items)
+        self.gallery.setSelectionMode(QListView.ExtendedSelection if recycling else QListView.SingleSelection)
+        self.more=None
+        self.append_entries(min(14,len(entries)))
+        if len(entries)>14:
+            tile=QPixmap(196,110)
+            tile.fill(QColor('#e4f3f7'))
+            painter=QPainter(tile)
+            painter.setPen(QColor('#086984'))
+            font=painter.font()
+            font.setPointSize(13)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(tile.rect(),Qt.AlignCenter,'＋ 加载全部')
+            painter.end()
+            self.more=QListWidgetItem(QIcon(tile),f'剩余 {len(entries)-14} 张',self.gallery)
+            self.more.setFlags(Qt.ItemIsEnabled)
+        self.update_title()
+
+    def append_entries(self,end):
+        for i in range(self.gallery.count(),end):
+            key,path=self.entries[i]
+            caption=path.name if self.names[path.name]==1 else f'{path.parent.name} / {path.name}'
+            item=QListWidgetItem(caption,self.gallery)
+            item.setData(Qt.UserRole,key)
+            item.setToolTip(key)
+            self.pool.start(Thumb(self.bus,self.generation,i,path))
+
+    def file(self,path,name,from_gallery=False):
+        self.back.setVisible(from_gallery)
+        if not from_gallery: self.cancel()
+        self.title.setText(name)
+        try:
+            if path.suffix.lower() not in ('.txt','.csv','.dat','.asc','.tsv'):
+                with path.open('rb') as stream:
+                    raw=stream.read(32768)
+                self.raw.setText(raw.decode('utf-8-sig') if b'\0' not in raw else '不支持预览此文件类型')
+                self.pages.setCurrentWidget(self.raw)
+                return
+            labels,a=read(path)
+            self.title.setText(f'{name}    ·    {len(a)} 行 × {len(labels)} 列')
+            self.plot.clear()
+            self.plot.setLabel('bottom',labels[0])
+            self.plot.setLabel('left',labels[1] if len(labels)==2 else 'Intensity')
+            for i in range(1,min(a.shape[1],9)):
+                c=['#086984','#cb5b23','#8051a4','#148772'][(i-1)%4]
+                self.plot.plot(a[:,0],a[:,i],pen=pg.mkPen(c,width=1.5),autoDownsample=True)
+            self.plot.autoRange()
+            self.model.load(labels,a)
+            self.pages.setCurrentWidget(self.details)
+            if len(labels)>9: self.title.setText(self.title.text()+' · 曲线预览前 8 个 Y 列')
+        except Exception as exc:
+            self.raw.setText(str(exc))
+            self.pages.setCurrentWidget(self.raw)
+
+
+class Browsing:
+    def project_controls(self,nav):
+        self.start_buttons=QWidget()
+        row=QHBoxLayout(self.start_buttons)
+        row.setContentsMargins(0,0,0,0)
+        from PySide6.QtWidgets import QPushButton
+        for text,fn in [('新建项目',self.new_project),('打开项目',self.choose)]:
+            button=QPushButton(text)
+            button.clicked.connect(fn)
+            row.addWidget(button)
+        nav.addWidget(self.start_buttons)
+        self.mode_panel=QWidget()
+        row=QHBoxLayout(self.mode_panel)
+        row.setContentsMargins(0,0,0,0)
+        self.mode=Switch()
+        for i,text in enumerate(('浏览','分析')):
+            button=QToolButton()
+            button.setText(text)
+            button.clicked.connect(lambda checked=False,v=i:self.mode.setValue(v))
+            row.addWidget(button)
+            if not i: row.addWidget(self.mode)
+        nav.addWidget(self.mode_panel)
+        self.mode_panel.hide()
+        self.mode.valueChanged.connect(self.change_mode)
+
+    def change_mode(self,index):
+        node=self.tree.currentItem()
+        if index and node and node.data(0,BIN):
+            self.mode.setValue(0)
+            self.statusBar().showMessage('请先还原回收站数据，或选中项目内文件。',4000)
+            return
+        self.layer_button.setVisible(bool(index))
+        self.statusBar().showMessage('分析模式' if index else '浏览模式 · 预览不改变图层')
+        for tool in self.analysis_tools: tool.setVisible(bool(index))
+        self.hint.setText('拖到绘图区或双击添加图层' if index else '单击选中 · 双击放大 · 右键分析')
+        self.center.setCurrentIndex(index)
+        self.tabs.setVisible(bool(index))
+        if index: self.browser.cancel()
+        else: self.preview_current()
+
+    def preview_node(self,key):
+        return self.bin_items.get(key) or self.items.get(key)
+
+    def preview_current(self,*args):
+        if not self.cat: return
+        node=self.tree.currentItem()
+        if not node: return
+        deleted=node.data(0,BIN)
+        if deleted and self.mode.value():
+            self.mode.setValue(0)
+            return
+        if self.mode.value() or node.data(0,Qt.UserRole+1): return
+        key=node.data(0,Qt.UserRole)
+        if deleted=='bin':
+            self.browser.folder('项目回收站',[(k,self.cat.root/k) for k in self.bin_items])
+        elif deleted:
+            self.browser.file(self.cat.root/deleted,'回收站 · '+self.recycled[deleted])
+        elif key:
+            self.browser.file(self.cat.root/key,key)
+        else:
+            folder=Path(node.toolTip(0))
+            prefix='' if folder==self.cat.root else folder.relative_to(self.cat.root).as_posix()+'/'
+            paths=[(k,self.cat.root/k) for k in self.items if k.startswith(prefix)]
+            self.browser.folder(folder.name,paths)
+
+    def preview_actions(self,menu,node,selected=None):
+        deleted=node.data(0,BIN)
+        if deleted:
+            if deleted=='bin':
+                menu.addAction('清空回收站…',self.empty_bin).setEnabled(bool(self.bin_items))
+            else:
+                menu.addAction('还原到原位置',lambda:self.restore_file(deleted))
+                if selected is None:
+                    selected=[i.data(0,BIN) for i in self.tree.selectedItems()]
+                keys=tuple(k for k in selected if k in self.bin_items) if deleted in selected else (deleted,)
+                label=f'彻底删除所选 {len(keys)} 个文件…' if len(keys)>1 else '彻底删除…'
+                menu.addAction(label,lambda:self.delete_from_bin(keys))
+        else:
+            key=node.data(0,Qt.UserRole)
+            if key:
+                menu.addAction('创建新图层…',lambda:self.named_layer(key))
+                menu.addAction('创建数据备份',lambda:self.backup_data(key))
+                menu.addAction('去除宇宙射线 / 异常点…',lambda:self.clean_data(key))
+
+    def named_layer(self,key):
+        if key not in self.cat.files: return
+        name,ok=QInputDialog.getText(self,'创建新图层','图层名称',text=Path(key).stem)
+        if not ok: return
+        if not name.strip(): return self.warn('请输入图层名称')
+        self.tree.setCurrentItem(self.items[key])
+        self.add_layers([key],name=name.strip())
