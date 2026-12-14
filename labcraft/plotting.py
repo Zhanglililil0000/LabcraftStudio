@@ -43,6 +43,35 @@ def common_label(data,cfg):
     return ' / '.join(dict.fromkeys(axis(cfg,'y2' if r[-1]=='right' else 'y') for r in data))
 
 
+class CurveData(list):
+    """Main curves plus raw residuals indexed by visible curve position."""
+    def __init__(self,curves,residuals):
+        super().__init__(curves)
+        self.residuals=residuals
+
+
+def residual_layout(data,cfg):
+    residuals=getattr(data,'residuals',{})
+    if not residuals: return 0,[],1.
+    peak=0.
+    bounds=limits(cfg,'x')
+    for i,y in residuals.items():
+        x=data[i][1]
+        mask=np.isfinite(y)&np.isfinite(x)
+        if bounds:
+            mask &= (x>=min(bounds)) & (x<=max(bounds))
+        if mask.any(): peak=max(peak,float(np.abs(y[mask]).max()))
+    horizontal=cfg['mode']=='左右并排'
+    split=cfg.get('split_residuals',False) and not horizontal
+    if horizontal:
+        groups=[(0,i,[i]) for i in residuals]
+    elif split:
+        groups=[(j,0,[i]) for j,i in enumerate(residuals)]
+    else:
+        groups=[(0,0,list(residuals))]
+    return len(groups) if split else 1,groups,peak*1.08 or 1.
+
+
 def export(path,data,cfg):
     n=1 if cfg['mode']=='叠加' else len(data)
     from matplotlib import rc_context
@@ -58,8 +87,28 @@ def render(path,data,cfg,n):
     if n==1: fig.set_layout_engine('constrained')
     else: fig.subplots_adjust(hspace=0,wspace=0,left=.95/fig.get_figwidth(),right=.975,
                               bottom=.78/fig.get_figheight(),top=1-.54/fig.get_figheight() if title else .965)
-    axes=fig.subplots(n if vertical else 1,1 if vertical else n,sharex=vertical,
-                      sharey=horizontal,squeeze=False).ravel()
+    bands,groups,limit=residual_layout(data,cfg)
+    if bands:
+        fig.set_figheight(fig.get_figheight()+.85*bands)
+        rows=n if vertical else 1
+        grid=fig.add_gridspec(rows+bands,n if horizontal else 1,
+                              height_ratios=[.85]*bands+[(fig.get_figheight()-.85*bands)/rows]*rows)
+        axes=[]
+        for j in range(n):
+            axes.append(fig.add_subplot(grid[bands+(j if vertical else 0),j if horizontal else 0],
+                sharex=axes[0] if vertical and j else None,sharey=axes[0] if horizontal and j else None))
+        for row,col,indices in groups:
+            strip=fig.add_subplot(grid[row,col],sharex=axes[col])
+            strip.tick_params(axis='x',bottom=False,labelbottom=False)
+            strip.set_ylim(-limit,limit)
+            strip.set_ylabel('ΔI')
+            strip.axhline(0,color='#78838e',ls='--',lw=.75)
+            for j in indices:
+                _,x,_,color,style,width,_=data[j]
+                strip.plot(x,data.residuals[j],style,color=color,lw=width)
+    else:
+        axes=fig.subplots(n if vertical else 1,1 if vertical else n,sharex=vertical,
+                          sharey=horizontal,squeeze=False).ravel()
     shared=shared_bounds(data,cfg,vertical) if vertical or horizontal else None
     for i,ax in enumerate(axes):
         group=data[i::n]
@@ -102,7 +151,10 @@ def render(path,data,cfg,n):
                          title=header or None,loc=cfg.get('legend_position','upper left'))
             legend.get_title().set_fontweight('bold')
             legend.get_title().set_parse_math(False)
-        ax.set_autoscale_on(False)
+        # Resolve pending limits before freezing them for guide annotations.
+        for target in (ax,right) if right is not ax else (ax,):
+            target.autoscale_view()
+            target.set_autoscale_on(False)
         for g in cfg.get('guides',[]):
             if not g['visible']: continue
             if g['axis']=='text':

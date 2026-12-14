@@ -86,7 +86,8 @@ class Browser(QWidget):
         self.gallery.setMovement(QListView.Static)
         self.gallery.setResizeMode(QListView.Adjust)
         self.gallery.setIconSize(QSize(196,110))
-        self.gallery.setGridSize(QSize(220,155))
+        self.gallery.setGridSize(QSize(220,max(155,132+self.gallery.fontMetrics().height())))
+        self.gallery.setVerticalScrollMode(QListView.ScrollPerPixel)
         self.gallery.setUniformItemSizes(True)
         self.gallery.setWordWrap(False)
         self.gallery.itemSelectionChanged.connect(self.selection)
@@ -175,7 +176,7 @@ class Browser(QWidget):
         parent.setExpanded(True)
         self.host.tree.scrollToItem(self.host.items[key])
         # This file was already revealed in the previous gallery.
-        if self.more and not any(k==key for k,_ in self.entries[:14]):
+        if self.more and not any(k==key for k,_ in self.entries[:self.host.thumb_limit]):
             self.click(self.more)
         self.focus_key(key)
 
@@ -212,7 +213,7 @@ class Browser(QWidget):
 
     def update_title(self):
         total=len(self.entries)
-        shown=min(14,total) if self.more else total
+        shown=self.gallery.count()-int(self.more is not None)
         self.title.setText(f'{self.gallery_title}    /    已显示 {shown} / {total} 个文件')
 
     def folder(self,title,entries):
@@ -227,8 +228,9 @@ class Browser(QWidget):
         recycling=bool(entries and entries[0][0] in self.host.bin_items)
         self.gallery.setSelectionMode(QListView.ExtendedSelection if recycling else QListView.SingleSelection)
         self.more=None
-        self.append_entries(min(14,len(entries)))
-        if len(entries)>14:
+        limit=self.host.thumb_limit
+        self.append_entries(min(limit,len(entries)))
+        if len(entries)>limit:
             tile=QPixmap(196,110)
             tile.fill(QColor('#e4f3f7'))
             painter=QPainter(tile)
@@ -239,7 +241,8 @@ class Browser(QWidget):
             painter.setFont(font)
             painter.drawText(tile.rect(),Qt.AlignCenter,'＋ 加载全部')
             painter.end()
-            self.more=QListWidgetItem(QIcon(tile),f'剩余 {len(entries)-14} 张',self.gallery)
+            self.more=QListWidgetItem(QIcon(tile),f'剩余 {len(entries)-limit} 张',self.gallery)
+            self.more.setSizeHint(self.gallery.gridSize())
             self.more.setFlags(Qt.ItemIsEnabled)
         self.update_title()
 
@@ -248,6 +251,8 @@ class Browser(QWidget):
             key,path=self.entries[i]
             caption=path.name if self.names[path.name]==1 else f'{path.parent.name} / {path.name}'
             item=QListWidgetItem(caption,self.gallery)
+            # Reserve the full tile before asynchronous thumbnail delivery.
+            item.setSizeHint(self.gallery.gridSize())
             item.setData(Qt.UserRole,key)
             item.setToolTip(key)
             self.pool.start(Thumb(self.bus,self.generation,i,path))

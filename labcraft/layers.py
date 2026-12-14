@@ -113,7 +113,11 @@ class Layers:
         split.addWidget(self.center)
         right=QSplitter(Qt.Vertical)
         top=QTabWidget()
+        self.info_tabs=top
         top.addTab(scroll,'实验信息')
+        from .fit_panel import FitPanel
+        self.fits=FitPanel(self)
+        top.addTab(self.fits,'拟合结果')
         right.addWidget(top)
         self.tabs=QTabWidget()
         right.addWidget(self.tabs)
@@ -125,6 +129,7 @@ class Layers:
         box.setContentsMargins(6,5,6,5)
         self.tabs.addTab(tab,'图层')
         self.stack=LayerList()
+        self.stack.itemDoubleClicked.connect(self.locate_layer)
         self.stack.removeRequested.connect(self.remove_layer)
         self.stack.setMinimumHeight(76)
         self.stack.setDragDropMode(QAbstractItemView.InternalMove)
@@ -178,6 +183,17 @@ class Layers:
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.currentIndexChanged.connect(self.set_style)
         self.widthBox.valueChanged.connect(self.set_style)
+        self.residual_toggle=QCheckBox('显示残差')
+        self.residual_mode=QComboBox()
+        self.residual_mode.addItems(['残差叠加','残差分行'])
+        self.residual_mode.setToolTip('所有已勾选的拟合共用纵轴尺度。左右并排时各列独立显示。')
+        self.residual_toggle.setToolTip('在主图上方显示实验值 − 拟合值，使用原始强度')
+        grid.addWidget(self.residual_toggle,4,0,1,2)
+        grid.addWidget(self.residual_mode,4,2,1,2)
+        self.residual_toggle.clicked.connect(self.set_residual)
+        self.residual_mode.activated.connect(self.set_residual)
+        self.residual_toggle.hide()
+        self.residual_mode.hide()
         box.addWidget(self.editor)
         axes=QWidget()
         form=QFormLayout(axes)
@@ -235,6 +251,25 @@ class Layers:
 
     def add_selected(self):
         self.add_layers([r['id'] for r in self.selected()])
+
+    def locate_layer(self,item):
+        i=self.stack.row(item)
+        if i<0 or not self.finish_meta(): return
+        key=self.layers[i]['id']
+        node=self.items.get(key)
+        if node is None:
+            return self.statusBar().showMessage('原始光谱缺失，请检查项目文件',4500)
+        if self.search.text(): self.search.clear()
+        parent=node.parent()
+        while parent:
+            parent.setExpanded(True)
+            parent=parent.parent()
+        self.tree.clearSelection()
+        self.tree.setCurrentItem(node)
+        node.setSelected(True)
+        self.tree.scrollToItem(node)
+        self.info_tabs.setCurrentIndex(0)
+        self.inspect()
 
     def new_layer(self,key,i):
         colors=self.cfg['color'].split(',')
@@ -328,7 +363,20 @@ class Layers:
         self.layers.clear()
         self.render_layers()
 
+    @editing('残差显示')
+    def set_residual(self):
+        i=self.stack.currentRow()
+        if i<0 or self.layers[i].get('output')!='拟合强度' or self.layers[i].get('component') is not None: return
+        self.layers[i]['residual']=self.residual_toggle.isChecked()
+        self.cfg['split_residuals']=bool(self.residual_mode.currentIndex())
+        self.draw()
+
     def edit_layer(self,i):
+        fit=i>=0 and self.layers[i].get('output')=='拟合强度' and self.layers[i].get('component') is None
+        self.residual_toggle.setVisible(fit)
+        self.residual_mode.setVisible(fit)
+        self.residual_toggle.setChecked(fit and self.layers[i].get('residual',False))
+        self.residual_mode.setCurrentIndex(int(self.cfg.get('split_residuals',False)))
         self.editor.setEnabled(i>=0)
         self.updating=True
         try:
@@ -343,8 +391,11 @@ class Layers:
             for k,b in self.transform.items(): b.setText(str(layer[k]))
             labels=read(self.cat.path(self.cat.files[layer['id']]))[0]
             for k,b in [('x',self.x),('y',self.y)]:
+                b.setEnabled('fit' not in layer)
                 b.addItems(labels)
                 b.setCurrentIndex(layer[k])
+            if 'fit' in layer:
+                self.y.setItemText(layer['y'],layer['output'])
         except Exception as exc:
             self.editor.setEnabled(False)
             self.statusBar().showMessage(str(exc))
@@ -377,6 +428,8 @@ class Layers:
         layer=self.layers[i]
         styles=dict(zip(['-','--',':','-.'],[Qt.SolidLine,Qt.DashLine,Qt.DotLine,Qt.DashDotLine]))
         self.curve_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[layer['style']]))
+        if i in self.residual_items:
+            self.residual_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[layer['style']]))
 
     @editing('图层样式')
     def set_style(self):

@@ -25,24 +25,40 @@ class PlotCanvas:
                 self.statusBar().showMessage(text)
                 break
 
-    def data(self):
+    def data(self,visible=None):
         paths=[]
+        residuals={}
         rows=self.compared()
         from collections import Counter
         names=Counter(r['name'] for r in rows)
-        for layer in self.layers:
+        for index,layer in enumerate(self.layers):
             if not layer['visible'] or layer['id'] not in self.cat.files: continue
             r=self.cat.files[layer['id']]
             m=json.loads(r['meta'])
             labels,array=read(self.cat.path(r))
+            if 'fit' in layer:
+                from .fit_models import derived
+                try:
+                    original=array
+                    array=derived(array,layer['fit'],layer['output'],layer.get('component'))
+                    if layer['output']=='拟合强度' and layer.get('residual'):
+                        y=layer['y']
+                        residuals[len(paths)]=original[:,y]-array[:,y]
+                except ValueError as exc:
+                    if visible is None: raise
+                    self.statusBar().showMessage(f"已跳过 {layer['name']} · {exc}")
+                    continue
+                labels=list(labels)
+                labels[layer['y']]=layer['output']
             column=labels[layer['y']].upper()
             pol=column if len(column)==3 and set(column)<=set('SP') else m.get('pol')
             label=' · '.join(filter(None,[m.get('sample'),pol,m.get('concentration'),r['id'] if names[r['name']]>1 else r['name']]))
             values=dict(m,pol=pol,file=r['name'],layer=layer.get('name') or Path(r['name']).stem,
                         folder=Path(r['id']).parent.name or self.cat.root.name,path=r['id'],
                         column=labels[layer['y']],side='[R]' if layer.get('side')=='right' else '[L]')
+            if visible is not None: visible.append(index)
             paths.append((format_label(self.cfg,values,layer.get('name') or label),array,layer))
-        return list(pl.curves(paths,self.cfg))
+        return pl.CurveData(pl.curves(paths,self.cfg),residuals)
 
     def align_right(self):
         for plot,view in self.right_views.items():
@@ -51,11 +67,16 @@ class PlotCanvas:
 
     def balance_panels(self):
         n=len(self.plots)
-        if n<2: return
         rect=self.graph.ci.layout.contentsRect()
+        bands=getattr(self,'residual_rows',0)
+        height=max(38,min(116,rect.height()*.19,rect.height()*.42/max(1,bands)))
+        for strip in getattr(self,'residual_plots',[]):
+            strip.setMinimumHeight(height)
+            strip.setMaximumHeight(height)
+        if n<2: return
         for i,plot in enumerate(self.plots):
             if self.cfg['mode']=='上下并排':
-                plot.setPreferredHeight(max(1,(rect.height()-60)/n)+(60 if i==n-1 else 0))
+                plot.setPreferredHeight(max(1,(rect.height()-height*bands-60)/n)+(60 if i==n-1 else 0))
             elif self.cfg['mode']=='左右并排':
                 plot.setPreferredWidth(max(1,(rect.width()-84)/n)+(84 if i==0 else 0))
 
@@ -82,6 +103,9 @@ class PlotCanvas:
             view.close()
         self.right_views.clear()
         self.curve_items.clear()
+        self.residual_items={}
+        self.residual_plots=[]
+        self.residual_rows=0
         self.guides.clear_notes()
         self.guides.lines.clear()
         self.plots=[]
@@ -95,20 +119,24 @@ class PlotCanvas:
             return
         cfg=self.cfg
         try:
-            visible=[j for j,l in enumerate(self.layers) if l['visible'] and l['id'] in self.cat.files]
-            data=self.data()
+            visible=[]
+            data=self.data(visible)
+            if not data:
+                self.graph.addLabel("原始数据已变化，请核对拟合记录")
+                return
             sides={row[-1] for row in data}
             vertical=cfg['mode']=='上下并排'
             horizontal=cfg['mode']=='左右并排'
             separate=vertical or horizontal
             dual=len(sides)>1 and not separate
+            self.residual_rows,groups,limit=pl.residual_layout(data,cfg)
             self.graph.ci.layout.setSpacing(0)
             if not hasattr(self,'panel_connection'):
                 self.panel_connection=self.graph.ci.geometryChanged.connect(self.balance_panels)
             shared=pl.shared_bounds(data,cfg,vertical) if separate else None
             for i,(name,x,y,c,ls,lw,side) in enumerate(data):
                 if not i or separate:
-                    plot=self.graph.addPlot(row=i if vertical else 0,col=i if horizontal else 0,
+                    plot=self.graph.addPlot(row=self.residual_rows+(i if vertical else 0),col=i if horizontal else 0,
                                             viewBox=FixedView(),enableMenu=False)
                     frame_plot(plot)
                     self.plots.append(plot)
@@ -169,6 +197,28 @@ class PlotCanvas:
                     if plot.legend and label: plot.legend.addItem(curve,escape(label))
                 else: plot.addItem(curve)
                 self.curve_items[visible[i]]=curve
+            for row,col,indices in groups:
+                main=self.plots[col]
+                strip=self.graph.addPlot(row=row,col=col,viewBox=FixedView(),enableMenu=False)
+                self.residual_plots.append(strip)
+                frame_plot(strip)
+                strip.hideAxis('bottom')
+                right=main.right_only and not (vertical and len(sides)>1)
+                strip.showAxis('left',not right and not (horizontal and col))
+                strip.showAxis('right',right)
+                axis='right' if right else 'left'
+                strip.getAxis(axis).setWidth(84)
+                strip.setLabel(axis,'ΔI')
+                if dual or (vertical and len(sides)>1):
+                    strip.layout.setContentsMargins(0,0,84,0)
+                strip.setYRange(-limit,limit,padding=0)
+                strip.setXLink(main)
+                strip.addLine(y=0,pen=pg.mkPen('#78838e',style=Qt.DashLine))
+                for j in indices:
+                    name,x,_,c,ls,lw,_=data[j]
+                    item=strip.plot(x,data.residuals[j],pen=pg.mkPen(c,width=lw,style=style[ls]))
+                    item.setToolTip(name)
+                    self.residual_items[visible[j]]=item
             self.balance_panels()
             self.guides.paint_lines()
         except Exception as exc: self.statusBar().showMessage(str(exc))

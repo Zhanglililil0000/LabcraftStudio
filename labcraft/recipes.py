@@ -94,9 +94,64 @@ class Recipes:
         self.clear_layers()
         self.fit()
 
+    def recipe_content(self,recipe):
+        mapping=self.cat.recipe_paths(recipe.get('links'))
+        cfg={**pl.defaults,**recipe['cfg']}
+        cfg.pop('norm',None)
+        cfg.pop('step',None)
+        cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(cfg['mode'],cfg['mode'])
+        cfg.setdefault('guides',[])
+        layers=recipe.get('layers',[])
+        if 'layers' not in recipe:
+            for i,key in enumerate(recipe['ids']):
+                layer=self.new_layer(key,i)
+                layer.update(x=recipe.get('x',0),y=recipe.get('y',1))
+                layers.append(layer)
+        for layer in layers:
+            layer['id']=mapping.get(layer['id'],layer['id'])
+        return cfg,layers
+
+    def plot_changed(self):
+        if not self.current_recipe:
+            return bool(self.layers or {**self.cfg,'guides':self.cfg.get('guides',[])}!={**pl.defaults,'guides':[]})
+        try:
+            recipe=json.loads(self.current_recipe.read_text(encoding='utf8'))
+            if recipe.get('project')!=self.cat.uid: return True
+            saved=self.recipe_content(recipe)
+            return json.dumps(saved,sort_keys=True)!=json.dumps((self.cfg,self.layers),sort_keys=True)
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            return True
+
+    def confirm_plot_exit(self):
+        if not self.cat or not self.plot_changed():
+            box=QMessageBox(QMessageBox.Question,'确认退出','确定退出 Labcraft Studio 吗？',
+                            QMessageBox.Yes|QMessageBox.Cancel,self)
+            box.button(QMessageBox.Yes).setText('退出')
+            box.button(QMessageBox.Cancel).setText('取消')
+            box.setDefaultButton(QMessageBox.Cancel)
+            box.setEscapeButton(QMessageBox.Cancel)
+            return box.exec()==QMessageBox.Yes
+        name=self.current_recipe.stem if self.current_recipe else '未命名绘图'
+        box=QMessageBox(QMessageBox.Question,'保存绘图',f'退出前要保存「{name}」的更改吗？',
+                        QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel,self)
+        box.setTextFormat(Qt.PlainText)
+        box.setInformativeText('不保存将丢失本次绘图修改。')
+        for role,label in ((QMessageBox.Save,'保存并退出'),(QMessageBox.Discard,'不保存并退出'),(QMessageBox.Cancel,'取消')):
+            box.button(role).setText(label)
+        box.setDefaultButton(QMessageBox.Save)
+        box.setEscapeButton(QMessageBox.Cancel)
+        choice=box.exec()
+        if choice==QMessageBox.Discard: return True
+        if choice!=QMessageBox.Save: return False
+        try:
+            return bool(self.save())
+        except OSError as exc:
+            self.warn(exc)
+            return False
+
     def save(self,checked=False,*,named=False):
         rows=self.layers
-        if not rows:
+        if not rows and not self.current_recipe and not self.plot_changed():
             self.statusBar().showMessage('请先选择要保存的光谱',4000)
             return
         path=self.current_recipe
@@ -136,19 +191,7 @@ class Recipes:
                 if recipe.get('project')!=self.cat.uid: return self.warn('请先打开对应项目')
                 if len(recipe.get('layers',recipe.get('ids',[])))>self.max_layers:
                     return self.warn(f'方案超过 {self.max_layers} 层，请先在“编辑 → 首选项”调高上限。')
-                mapping=self.cat.recipe_paths(recipe.get('links'))
-                self.cfg={**pl.defaults,**recipe['cfg']}
-                self.cfg.pop('norm',None)
-                self.cfg.pop('step',None)
-                self.cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(self.cfg['mode'],self.cfg['mode'])
-                self.layers=recipe.get('layers',[])
-                if 'layers' not in recipe:
-                    for i,key in enumerate(recipe['ids']):
-                        layer=self.new_layer(key,i)
-                        layer.update(x=recipe.get('x',0),y=recipe.get('y',1))
-                        self.layers.append(layer)
-                for layer in self.layers:
-                    layer['id']=mapping.get(layer['id'],layer['id'])
+                self.cfg,self.layers=self.recipe_content(recipe)
                 self.guides.reload()
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])

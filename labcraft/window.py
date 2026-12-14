@@ -235,6 +235,8 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             a.setCheckable(True)
             a.setChecked(True)
             a.toggled.connect(widget.setVisible)
+        from .fit_panel import library
+        edit.addAction('拟合函数库…',lambda:library(self))
         action(4,'光谱对比说明',lambda:QMessageBox.information(self,'Labcraft Studio',
             '拖动文件至画布，或双击添加图层。勾选控制显示，拖动调整顺序。删除图层不影响文件。'))
         self.search.textChanged.connect(self.filter_tree)
@@ -547,6 +549,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                                       lambda checked=False,dest=folder:self.move_files([scheme],dest))
             targets.setEnabled(not targets.isEmpty())
             menu.addAction('重命名绘图方案  F2',lambda:self.rename_scheme(item))
+            menu.addAction('移至项目回收站  Delete',lambda:self.delete_items(recipe=scheme))
             menu.addAction('在资源管理器中打开',self.reveal)
             menu.exec(self.tree.viewport().mapToGlobal(pos))
             return
@@ -664,9 +667,9 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         try: self.rescan(self.cat.manage([p],name=name))
         except Exception as exc: self.warn(exc)
 
-    def delete_items(self):
+    def delete_items(self,checked=False,*,recipe=None):
         if not self.finish_meta(): return False
-        paths=[Path(i.toolTip(0)) for i in self.tree.selectedItems() if not i.data(0,BIN) and not i.data(0,Qt.UserRole+1)]
+        paths=[recipe] if recipe else [Path(i.toolTip(0)) for i in self.tree.selectedItems() if not i.data(0,BIN)]
         if not paths: return
         names=chr(10).join(str(p.relative_to(self.cat.root)) for p in paths[:8])
         if QMessageBox.question(self,'移至项目回收站',f'移入项目回收站（共 {len(paths)} 项，含子目录）？超过 {self.bin_limit} 个文件会永久清理最早移入的文件。'+chr(10)+names,
@@ -718,7 +721,9 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.count.setText(f'光谱  {count}')
 
     def closeEvent(self,event):
-        if not self.finish_meta():
+        focused=self.focusWidget()
+        if focused: focused.clearFocus()
+        if not self.finish_meta() or not self.confirm_plot_exit():
             event.ignore()
             return
         self.timer.stop()

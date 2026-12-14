@@ -1,0 +1,93 @@
+"""Reviewed models only. Never execute procedure text."""
+from hashlib import sha256
+from pathlib import Path
+
+import numpy as np
+
+SOURCE = Path(__file__).with_name("models") / "LorenzianFitting.ipf"
+MODEL = "sfg_lor@1"
+CHARGED = "sfg_lor_ChargedInterface@1"
+SOURCES = {MODEL: SOURCE, CHARGED: SOURCE.with_name("LorentzianFitting_ChargedInterface.ipf")}
+OUTPUTS = ("拟合强度", "实部", "虚部")
+DESCRIPTION = """sfg_lor  ·  v1    多峰 Lorentzian
+χ = K0 + i K1 + Σ A / (ω₀ − x − i Γ)
+Igor 返回 |χ|²。实部和虚部由同一复响应重建。
+K0、K1 为非共振实部、虚部。每峰依次填有符号振幅、中心波数和半高半宽。
+残差 = 实验强度 − 拟合强度，按所选列全部原始点计算。"""
+
+
+DESCRIPTIONS = {MODEL: DESCRIPTION, CHARGED: """sfg_lor_ChargedInterface  ·  v1    带相位的多峰 Lorentzian
+χ = K0 + i K1 + Σ A exp(i φ π / 180) / (ω₀ − x − i Γ)
+K0、K1 为非共振实部、虚部。每峰依次填写振幅、中心波数、半高半宽、相位（度）。
+Igor 返回 |χ|²。总谱和单峰的实部、虚部均由复响应重建。"""}
+
+
+def stride(model):
+    if model not in SOURCES:
+        raise ValueError("无法识别拟合模型版本")
+    return 4 if model == CHARGED else 3
+
+
+def peak_count(values,model):
+    return (len(values)-2)//stride(model)
+
+
+def parameters(count,model=MODEL):
+    names = ["非共振实部", "非共振虚部"]
+    for i in range(1, count + 1):
+        names.extend([f"A{i} · 振幅", f"ω{i} · 中心 (cm⁻¹)", f"Γ{i} · HWHM (cm⁻¹)"])
+        if model == CHARGED:
+            names.append(f"φ{i} · 相位 (°)")
+    return names
+
+
+def validate(values,model=MODEL):
+    w = np.asarray(values, dtype=float)
+    size=stride(model)
+    if w.ndim != 1 or len(w) < 2+size or (len(w)-2) % size or not np.isfinite(w).all():
+        raise ValueError(f"{model.split('@')[0]} 需要 2 + {size}N 个有限数值，请核对函数及系数表")
+    if np.any(w[4::size] <= 0):
+        raise ValueError("每个峰的半高半宽必须大于零")
+    return w
+
+
+def response(x, values, component=None, model=MODEL):
+    w = validate(values,model)
+    peaks=w[2:].reshape(-1,stride(model))
+    if component is not None and not 0 <= component <= len(peaks):
+        raise ValueError("峰编号超出范围")
+    z = np.full(len(x), complex(w[0], w[1]) if not component else 0j)
+    for i,peak in enumerate(peaks,1):
+        if component is not None and i != component:
+            continue
+        amplitude,center,width=peak[:3]
+        if model==CHARGED:
+            amplitude=amplitude*np.exp(1j*np.deg2rad(peak[3]))
+        z += amplitude / (center - x - 1j * width)
+    return z
+
+
+def fingerprint(data, x, y):
+    return sha256(np.ascontiguousarray(data[:, [x, y]], dtype="<f8")).hexdigest()
+
+
+def check(data, record):
+    if record["model"] not in SOURCES:
+        raise ValueError("无法识别拟合模型版本")
+    x, y = record["x"], record["y"]
+    if max(x, y) >= data.shape[1] or fingerprint(data, x, y) != record["digest"]:
+        raise ValueError("原始光谱数据已变化，请核对后另存参数")
+
+
+def derived(data, record, output, component=None):
+    check(data, record)
+    x, y = record["x"], record["y"]
+    z = response(data[:, x], record["values"],component,record["model"])
+    result = data.astype(float, copy=True)
+    result[:, y] = {
+        "拟合强度": lambda: abs(z)**2,
+        "实部": lambda: z.real,
+        "虚部": lambda: z.imag,
+        "残差": lambda: data[:, y] - abs(z)**2,
+    }[output]()
+    return result

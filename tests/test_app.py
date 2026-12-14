@@ -547,7 +547,8 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     def configure_limits():
         dlg=app.activeModalWidget()
         fields=dlg.findChildren(QSpinBox)
-        for field in fields: field.setValue(2)
+        for field in fields:
+            if field.objectName()!='thumbnailLimit': field.setValue(2)
         dlg.accept()
     QTimer.singleShot(40,configure_limits)
     w.preferences()
@@ -821,5 +822,6 @@ with tempfile.TemporaryDirectory(dir=".") as d:
     menu.clear()
     w.preview_actions(menu,w.bin_node)
     assert not menu.actions()[0].isEnabled()
-    w.close()
+    with patch.object(QMessageBox,'exec',return_value=QMessageBox.Discard if w.plot_changed() else QMessageBox.Yes):
+        assert w.close()
 print('PASS')

@@ -42,4 +42,7 @@ with TemporaryDirectory(dir='.') as d:
         w.build=counted
         QTest.qWait(1200)
         print('rebuilds after save',len(calls))
-    finally: w.close()
+    finally:
+        from unittest.mock import patch
+        with patch.object(w,'confirm_plot_exit',return_value=True):
+            w.close()

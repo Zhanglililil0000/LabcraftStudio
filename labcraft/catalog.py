@@ -191,8 +191,76 @@ class Catalog:
         path.mkdir()
         return path
 
+    def fit_records(self,key):
+        if not self.db.execute("select 1 from sqlite_master where type='table' and name='fit_records'").fetchone():
+            return []
+        records=[json.loads(raw) for raw, in self.db.execute(
+            'select payload from fit_records join links using(uid) where path=? order by fit_records.rowid',(key,))]
+        from .global_fit import projection,summary
+        for r in records:
+            if 'run' in r:
+                run=json.loads(self.db.execute('select payload from global_runs where id=?',(r['run'],)).fetchone()[0])
+                ds=run['datasets'][r['dataset']]
+                r.update(projection(run,ds),raw=run['raw'],summary=summary(run),
+                         group=run['name'],waves=[d['wave'] for d in run['datasets']])
+        return records
+
+    def save_global(self,name,run,bindings):
+        if len(bindings)!=len(run['datasets']):
+            raise ValueError('请关联全部数据集')
+        group=uuid.uuid4().hex
+        run=dict(run,name=name)
+        with self.db:
+            self.db.execute('begin immediate')
+            self.db.execute('create table if not exists global_runs(id text primary key,payload text)')
+            self.db.execute('insert into global_runs values(?,?)',(group,json.dumps(run,allow_nan=False)))
+            for i,(key,binding) in enumerate(bindings):
+                uid=self._identities([key])[key]
+                self._insert_fit(uid,dict(binding,run=group,dataset=i,
+                    name=name+' · '+run['datasets'][i]['wave']))
+        return group
+
+    def change_fit(self,record,name=None):
+        """Rename a whole fit or remove its records, leaving plot snapshots intact."""
+        with self.db:
+            self.db.execute('begin immediate')
+            if 'run' in record:
+                group=record['run']
+                rows=self.db.execute("select payload from fit_records where json_extract(payload,'$.run')=?",(group,)).fetchall()
+                if name is None:
+                    self.db.execute('delete from global_runs where id=?',(group,))
+                else:
+                    self.db.execute("update global_runs set payload=json_set(payload,'$.name',?) where id=?",(name,group))
+            else:
+                rows=self.db.execute('select payload from fit_records where id=?',(record['id'],)).fetchall()
+            for raw, in rows:
+                r=json.loads(raw)
+                if name is None:
+                    self.db.execute('delete from fit_records where id=?',(r['id'],))
+                else:
+                    r['name']=name+(' · '+record['waves'][r['dataset']] if 'run' in r else '')
+                    self.db.execute('update fit_records set name=?,payload=? where id=?',
+                                    (r['name'],json.dumps(r),r['id']))
+
+    def save_fit(self,key,record):
+        uid=self.identities([key])[key]
+        with self.db:
+            self._insert_fit(uid,record)
+
+    def _insert_fit(self,uid,record):
+        record=dict(record,id=uuid.uuid4().hex,created=datetime.now().astimezone().isoformat())
+        self.db.execute('create table if not exists fit_records(id text primary key,uid text,name text,payload text,unique(uid,name))')
+        if self.db.execute('select 1 from fit_records where uid=? and name=?',(uid,record['name'])).fetchone():
+            raise ValueError('该光谱已有同名记录，请换一个名称')
+        self.db.execute('insert into fit_records values(?,?,?,?)',
+                        (record['id'],uid,record['name'],json.dumps(record,allow_nan=False)))
+
     def identities(self,keys):
         with self.db:
+            return self._identities(keys)
+
+    def _identities(self,keys):
+        if keys:
             self.db.execute('create table if not exists links(path text primary key, uid text unique)')
             result={}
             for key in keys:
@@ -203,6 +271,7 @@ class Catalog:
                     result[key]=uuid.uuid4().hex
                     self.db.execute('insert into links values(?,?)',(key,result[key]))
             return result
+        return {}
 
     def recipe_paths(self,links):
         if not links: return {}
@@ -288,7 +357,9 @@ class Catalog:
                 if p==self.root or p==self.recipes or (p.is_dir() and (p/self.filename).exists()):
                     raise ValueError('不能修改项目根目录、方案目录或子项目')
                 old=p.relative_to(self.root).as_posix()
-                if p not in self.dirs and old not in self.files:
+                recipe=(token and p.is_relative_to(self.recipes) and p.suffix.lower()=='.json'
+                        and p.is_file() and not p.is_symlink())
+                if not recipe and p not in self.dirs and old not in self.files:
                     raise ValueError('请选择项目内的数据或目录')
                 if token:
                     new=Path('.trash')/token/old

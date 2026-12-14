@@ -39,6 +39,7 @@ class History:
         self.factor=self.settings.value('clean/factor',3.,type=float)
         self.steps=self.settings.value('history/steps',10,type=int)
         self.max_layers=self.settings.value('plot/maxLayers',10,type=int)
+        self.thumb_limit=max(1,self.settings.value('browse/initialCount',14,type=int))
         self.bin_limit=max(1,self.settings.value('files/trashLimit',100,type=int))
         self.history=[]
         self.recording_blocked=False
@@ -54,10 +55,12 @@ class History:
         for title,label,initial,limit,tip in [
             ('回收站','最大文件数量',self.bin_limit,100000,'按项目计数。超限时永久清理最早移入的文件，清理后撤回记录重置。'),
             ('编辑','撤回记忆步数',self.steps,1000,'切换项目或退出时清空历史记录。'),
+            ('浏览','首次显示缩略图数量',self.thumb_limit,10000,'超过此数量时显示“加载全部”，默认 14 张。'),
             ('绘图','最大图层数量',self.max_layers,1000,'隐藏图层也计入上限。已有图层不会被删除。')]:
             page=QWidget()
             form=QFormLayout(page)
             field=QSpinBox()
+            if title=='浏览': field.setObjectName('thumbnailLimit')
             field.setRange(1,limit)
             field.setValue(initial)
             values.append(field)
@@ -85,10 +88,10 @@ class History:
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
-        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(lambda:[v.setValue(d) for v,d in zip(values,[100,10,10,11,3])])
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(lambda:[v.setValue(d) for v,d in zip(values,[100,10,14,10,11,3])])
         layout.addWidget(buttons)
         if dialog.exec():
-            limit,steps,layers,size,factor=[f.value() for f in values]
+            limit,steps,thumbs,layers,size,factor=[f.value() for f in values]
             if self.cat and limit<len(self.bin_items):
                 from PySide6.QtWidgets import QMessageBox
                 if QMessageBox.question(self,'永久清理',f'将永久清理 {len(self.bin_items)-limit} 个最早移入的文件，继续？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
@@ -99,6 +102,11 @@ class History:
             self.settings.setValue('files/trashLimit',self.bin_limit)
             self.settings.setValue('history/steps',self.steps)
             self.settings.setValue('plot/maxLayers',self.max_layers)
+            if self.thumb_limit!=thumbs:
+                self.thumb_limit=thumbs
+                self.settings.setValue('browse/initialCount',thumbs)
+                if self.cat and not self.mode.value() and self.browser.pages.currentWidget()==self.browser.gallery and hasattr(self.browser,'entries'):
+                    self.browser.folder(self.browser.gallery_title,self.browser.entries)
             self.window_size,self.factor=size|1,factor
             self.settings.setValue('clean/window',self.window_size)
             self.settings.setValue('clean/factor',factor)
@@ -175,7 +183,7 @@ class History:
                     raise ValueError('路径变化或原位置已有同名项，未覆盖')
                 if restore: b.parent.mkdir(parents=True,exist_ok=True)
             self.cat.relocate(rev,mapping,trash=restore,restore=trash)
-            self.rescan(mapping)
+            self.rescan(mapping,force=bool(trash or restore))
         self.remember('删除' if trash else '还原' if restore else '移动或重命名',self.snapshot(),reverse)
         if self.current_recipe:
             for old,new in paths.items():
