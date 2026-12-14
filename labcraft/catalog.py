@@ -255,6 +255,20 @@ class Catalog:
         self.db.execute('insert into fit_records values(?,?,?,?)',
                         (record['id'],uid,record['name'],json.dumps(record,allow_nan=False)))
 
+    def snr_records(self,key):
+        if not self.db.execute("select 1 from sqlite_master where type='table' and name='snr_records'").fetchone():
+            return []
+        return [json.loads(raw) for raw, in self.db.execute(
+            'select payload from snr_records join links using(uid) where path=? order by snr_records.rowid desc',(key,))]
+
+    def save_snr(self,key,result):
+        with self.db:
+            self.db.execute('begin immediate')
+            uid=self._identities([key])[key]
+            self.db.execute('create table if not exists snr_records(uid text,x integer,y integer,payload text,primary key(uid,x,y))')
+            self.db.execute('insert or replace into snr_records values(?,?,?,?)',
+                            (uid,result['x'],result['y'],json.dumps(result,allow_nan=False)))
+
     def identities(self,keys):
         with self.db:
             return self._identities(keys)

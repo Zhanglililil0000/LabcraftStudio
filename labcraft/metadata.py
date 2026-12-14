@@ -74,6 +74,7 @@ class ExperimentInfo:
         rows=self.selected()
         self.meta_rows=rows
         self.fits.refresh(rows)
+        self.snr.refresh()
         node=self.tree.currentItem()
         deleted=node.data(0,BIN) if node and node.isSelected() else None
         recycled=self.recycled.get(deleted) if deleted and deleted!='bin' else None

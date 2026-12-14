@@ -123,6 +123,10 @@ class Layers:
         from .fit_panel import FitPanel
         self.fits=FitPanel(self)
         top.addTab(self.fits,'拟合结果')
+        from .snr import SNRPanel
+        self.snr=SNRPanel(self)
+        top.addTab(self.snr,'信噪比')
+        top.currentChanged.connect(self.snr.refresh)
         right.addWidget(top)
         self.tabs=QTabWidget()
         right.addWidget(self.tabs)
@@ -139,7 +143,6 @@ class Layers:
             #layerPanel QToolButton {padding:4px 6px;border-radius:4px;color:#23516a}
             #layerPanel QToolButton:hover,#layerPanel QToolButton:checked {background:#d9edf3}
             #layerPanel QToolButton:disabled {color:#93a5b0}
-            #layerPanel QToolButton#addLayer {background:#086984;color:white}
             #layerPanel QListWidget {padding:2px}
             #layerPanel QListWidget::item {padding:2px 4px}
             #layerPanel QComboBox,#layerPanel QLineEdit,#layerPanel QDoubleSpinBox {
@@ -154,7 +157,6 @@ class Layers:
         actions.addStretch()
         self.layer_tools=[]
         for label,tip,fn in [
-                ('＋ 添加','添加左侧选中的光谱 (Ctrl+D)',self.add_selected),
                 ('↑','上移图层',lambda:self.shift(-1)),('↓','下移图层',lambda:self.shift(1)),
                 ('移除','移除当前图层 (Delete)',self.remove_layer),('清空','移除所有图层',self.clear_layers)]:
             btn=QToolButton()
@@ -163,7 +165,6 @@ class Layers:
             btn.clicked.connect(fn)
             actions.addWidget(btn)
             self.layer_tools.append(btn)
-        self.layer_tools[0].setObjectName('addLayer')
         self.stack=LayerList()
         self.stack.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.stack.setTextElideMode(Qt.ElideMiddle)
@@ -483,7 +484,7 @@ class Layers:
 
     def edit_layer(self,i):
         self.layer_count.setText(f'图层 {len(self.layers)}')
-        for button,enabled in zip(self.layer_tools[1:],(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
+        for button,enabled in zip(self.layer_tools,(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
             button.setEnabled(enabled)
         self.editor.setVisible(i>=0)
         fit=i>=0 and self.layers[i].get('output')=='拟合强度' and self.layers[i].get('component') is None
