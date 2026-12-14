@@ -7,7 +7,7 @@ from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QListView, QTableView, QStackedWidget, QTabWidget, QSlider,
-    QToolButton, QMenu, QInputDialog)
+    QToolButton, QMenu, QInputDialog, QPlainTextEdit)
 from .spectra import Bus, Thumb, read
 
 BIN=Qt.UserRole+2
@@ -114,9 +114,10 @@ class Browser(QWidget):
         table.horizontalHeader().setDefaultSectionSize(145)
         table.setAlternatingRowColors(True)
         self.details.addTab(table,'数据表')
-        self.raw=QLabel()
-        self.raw.setTextFormat(Qt.PlainText)
-        self.raw.setWordWrap(True)
+        # Hidden stacked pages still contribute their minimum size to the canvas.
+        self.raw=QPlainTextEdit()
+        self.raw.setReadOnly(True)
+        self.raw.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.pages.addWidget(self.raw)
 
     def cancel(self):
@@ -265,7 +266,7 @@ class Browser(QWidget):
             if path.suffix.lower() not in ('.txt','.csv','.dat','.asc','.tsv'):
                 with path.open('rb') as stream:
                     raw=stream.read(32768)
-                self.raw.setText(raw.decode('utf-8-sig') if b'\0' not in raw else '不支持预览此文件类型')
+                self.raw.setPlainText(raw.decode('utf-8-sig',errors='replace') if b'\0' not in raw else '不支持预览此文件类型')
                 self.pages.setCurrentWidget(self.raw)
                 return
             labels,a=read(path)
@@ -281,7 +282,7 @@ class Browser(QWidget):
             self.pages.setCurrentWidget(self.details)
             if len(labels)>9: self.title.setText(self.title.text()+' · 曲线预览前 8 个 Y 列')
         except Exception as exc:
-            self.raw.setText(str(exc))
+            self.raw.setPlainText(str(exc))
             self.pages.setCurrentWidget(self.raw)
 
 

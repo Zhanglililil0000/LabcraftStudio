@@ -2,6 +2,11 @@ import numpy as np
 from .spectra import read
 from matplotlib.figure import Figure
 
+FONT_DEFAULTS=dict(title=14,axis=10,ticks=10,legend=10,guide=10)
+
+def fonts(cfg):
+    return {**FONT_DEFAULTS,**cfg.get('fonts',{})}
+
 defaults=dict(title='',mode='叠加',x='Wavenumber',xu='cm⁻¹',y='Intensity',yu='a.u.',xr='',yr='',y2='Intensity',y2u='a.u.',y2r='',
               color='#006eaa,#d45416,#008373,#8246ad,#b02d55,#956313',width='1.6',style='-',scale='1',offset='0')
 
@@ -75,7 +80,11 @@ def residual_layout(data,cfg):
 def export(path,data,cfg):
     n=1 if cfg['mode']=='叠加' else len(data)
     from matplotlib import rc_context
-    with rc_context({'font.family':['DejaVu Sans','Microsoft YaHei']}):
+    sizes=fonts(cfg)
+    with rc_context({'font.family':['DejaVu Sans','Microsoft YaHei'],
+                     'axes.labelsize':sizes['axis'],'xtick.labelsize':sizes['ticks'],
+                     'ytick.labelsize':sizes['ticks'],'legend.fontsize':sizes['legend'],
+                     'legend.title_fontsize':sizes['legend']}):
         return render(path,data,cfg,n)
 
 def render(path,data,cfg,n):
@@ -83,10 +92,14 @@ def render(path,data,cfg,n):
     horizontal=cfg['mode']=='左右并排'
     fig=Figure(figsize=(7 if vertical else max(7,n*4),max(4.8,n*2.6) if vertical else 4.8))
     title=cfg.get('title','').strip()
-    if title: fig.suptitle(title,fontsize=14,fontweight='bold',parse_math=False)
+    sizes=fonts(cfg)
+    if title: fig.suptitle(title,fontsize=sizes['title'],fontweight='bold',parse_math=False)
     if n==1: fig.set_layout_engine('constrained')
-    else: fig.subplots_adjust(hspace=0,wspace=0,left=.95/fig.get_figwidth(),right=.975,
-                              bottom=.78/fig.get_figheight(),top=1-.54/fig.get_figheight() if title else .965)
+    else:
+        extra=(max(0,sizes['axis']-10)+max(0,sizes['ticks']-10))/72
+        fig.subplots_adjust(hspace=0,wspace=0,left=(.95+2*extra)/fig.get_figwidth(),right=.975,
+                            bottom=(.78+1.5*extra)/fig.get_figheight(),
+                            top=1-(.54+max(0,sizes['title']-14)/60)/fig.get_figheight() if title else .965)
     bands,groups,limit=residual_layout(data,cfg)
     if bands:
         fig.set_figheight(fig.get_figheight()+.85*bands)
@@ -168,7 +181,7 @@ def render(path,data,cfg,n):
             line(g['value'],color=g['color'],lw=g['width'],ls=g['style'])
             if g['label']:
                 x,y=(g['value'],.85) if guide_x else (.85,g['value'])
-                ax.text(x,y,format(g['value'],'.9g'),color=g['color'],clip_on=True,
+                ax.text(x,y,format(g['value'],'.9g'),color=g['color'],clip_on=True,fontsize=sizes['guide'],
                         transform=ax.get_xaxis_transform() if guide_x else ax.get_yaxis_transform(),
                         backgroundcolor='white',ha='center',va='center')
     with open(path,'xb') as f:

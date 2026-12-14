@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 from PySide6.QtCore import QSettings, QTimer, Qt
-from PySide6.QtWidgets import QApplication, QMessageBox, QSpinBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSpinBox, QDialogButtonBox
 from labcraft.window import Window
 from labcraft.fit_export import ExportDialog, sampling
 from labcraft.fit_models import MODEL, fingerprint
@@ -56,6 +56,14 @@ with TemporaryDirectory(dir=".") as tmp:
         panel=w.fits
         panel.component.setCurrentIndex(3)
         panel.add_layer()
+        assert w.layer_details.isHidden()
+        assert w.stack.horizontalScrollBarPolicy()==Qt.ScrollBarAlwaysOff
+        assert w.stack.textElideMode()==Qt.ElideMiddle
+        assert w.layers[0]["name"] in w.stack.item(0).toolTip()
+        w.details_button.click()
+        assert not w.layer_details.isHidden() and not w.x.isEnabled()
+        w.details_button.click()
+        assert w.layer_details.isHidden()
         z=-3/(2999-data[:,0]-1j)
         np.testing.assert_allclose(w.data()[0][2],abs(z)**2)
         assert w.residual_toggle.isHidden()
@@ -84,6 +92,52 @@ with TemporaryDirectory(dir=".") as tmp:
             recipe=w.save()
         w.load(path=recipe)
         np.testing.assert_allclose(w.data()[0][2],abs(z)**2)
+        # Long unbroken strings and many JSON lines must not resize hidden pages.
+        w.cfg["long_value"]="x"*8000
+        with patch.object(w,"recipe_destination",return_value=("long",w.cat.recipes)):
+            other=w.save(named=True)
+        w.load(path=recipe)
+        with patch.object(QMessageBox,"question",return_value=QMessageBox.Yes):
+            w.delete_items(recipe=other)
+        app.processEvents()
+        size=w.size()
+        graph_size=w.graph.size()
+        w.tree.setCurrentItem(next(iter(w.bin_items.values())))
+        app.processEvents()
+        assert w.browser.pages.currentWidget()==w.browser.raw
+        assert w.browser.raw.isReadOnly() and "long_value" in w.browser.raw.toPlainText()
+        assert w.size()==size
+        w.load(path=recipe)
+        app.processEvents()
+        assert w.size()==size and w.graph.size()==graph_size
+        w.restore_file(next(iter(w.bin_items)))
+        def set_sizes():
+            dlg=app.activeModalWidget()
+            for key,value in (("title",20),("ticks",12),("axis",14),("legend",13),("guide",11)):
+                dlg.findChild(QSpinBox,key).setValue(value)
+            dlg.accept()
+        QTimer.singleShot(0,set_sizes)
+        w.edit_plot_fonts()
+        assert w.plots[0].getAxis("bottom").style["tickFont"].pointSize()==12
+        assert w.cfg["fonts"]["legend"]==13 and w.plot_changed()
+        w.undo()
+        assert "fonts" not in w.cfg
+        QTimer.singleShot(0,set_sizes)
+        w.edit_plot_fonts()
+        assert w.save()==recipe
+        w.load(path=recipe)
+        assert w.cfg["fonts"]["axis"]==14 and not w.plot_changed()
+        def reset_sizes():
+            dlg=app.activeModalWidget()
+            dlg.findChild(QDialogButtonBox).button(QDialogButtonBox.RestoreDefaults).click()
+            dlg.reject()
+        QTimer.singleShot(0,reset_sizes)
+        w.edit_plot_fonts()
+        assert w.cfg["fonts"]["axis"]==14 and not w.plot_changed()
+        from labcraft import plotting
+        plotting.export(root/"fonts.svg",w.data(),w.cfg)
+        plotting.export(root/"fonts.png",w.data(),w.cfg)
+        assert (root/"fonts.png").stat().st_size>0
         w.tree.setCurrentItem(w.recipe_items[recipe])
         with patch.object(QMessageBox,"question",return_value=QMessageBox.Yes):
             w.delete_items()
@@ -131,6 +185,27 @@ with TemporaryDirectory(dir=".") as tmp:
         w.residual_toggle.click()
         np.testing.assert_allclose(w.data()[-1][2],abs(expected)**2)
         np.testing.assert_allclose(w.data().residuals[1],data[:,1]-abs(expected)**2)
+        w.cfg.update(xr="2999.25,3000.8",yr="-1,12",y2r="-2,8",legend_header="Test")
+        w.draw()
+        main=w.plots[0]
+        strip=w.residual_plots[0]
+        for step,(index,side) in enumerate([(1,1),(0,1),(1,0),(0,0)]*2):
+            w.stack.setCurrentRow(index)
+            w.sideBox.setCurrentIndex(side)
+            w.resize(1300+step*10,800)
+            for _ in range(5): app.processEvents()
+            assert w.plots[0] is main and w.residual_plots[0] is strip
+            assert len(main.legend.items)==2
+            assert len(w.range_followers)==1+len(w.right_views)
+            for view in [main.vb,strip.vb,*w.right_views.values()]:
+                np.testing.assert_allclose(view.viewRange()[0],[2999.25,3000.8],rtol=0,atol=1e-9)
+            np.testing.assert_allclose(main.vb.viewRange()[1],[-2,8] if main.right_only else [-1,12])
+            if main in w.right_views:
+                np.testing.assert_allclose(w.right_views[main].viewRange()[1],[-2,8])
+            assert abs(main.vb.sceneBoundingRect().width()-strip.vb.sceneBoundingRect().width())<1
+        w.fit()
+        app.processEvents()
+        np.testing.assert_allclose(w.plots[0].vb.viewRange()[0],w.residual_plots[0].vb.viewRange()[0])
         def export_charged(d):
             d.filename.setText("charged.csv")
             d.accept()

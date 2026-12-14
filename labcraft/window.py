@@ -202,6 +202,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         action(2,'添加说明文本…',self.guides.add_text)
         action(2,'添加横线',lambda:self.guides.add('y'),'Alt+H')
         action(2,'色系',self.choose_palette,'',True)
+        action(2,'绘图区字号…',self.edit_plot_fonts)
         action(2,'绘图范围',self.edit_ranges,'Ctrl+R',True)
         action(2,'自适应',self.fit,'Home',True)
         action(0,'导出图形',self.output,'Ctrl+E',True)

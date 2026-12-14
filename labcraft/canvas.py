@@ -4,6 +4,7 @@ from pathlib import Path
 from html import escape
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QGraphicsLineItem
 import pyqtgraph as pg
 
@@ -62,8 +63,14 @@ class PlotCanvas:
 
     def align_right(self):
         for plot,view in self.right_views.items():
-            view.setGeometry(plot.vb.sceneBoundingRect())
-            view.linkedViewChanged(plot.vb,pg.ViewBox.XAxis)
+            view.setGeometry(plot.vb.mapRectToScene(plot.vb.rect()))
+
+    def follow_x(self,source,target):
+        # Geometry-based ViewBox links can feed transient layout offsets back
+        # into the master range. Only copy data coordinates, in one direction.
+        target.sync_x(source,source.viewRange()[0])
+        source.sigXRangeChanged.connect(target.sync_x)
+        self.range_followers.append((source.sigXRangeChanged,target.sync_x))
 
     def balance_panels(self):
         n=len(self.plots)
@@ -76,9 +83,9 @@ class PlotCanvas:
         if n<2: return
         for i,plot in enumerate(self.plots):
             if self.cfg['mode']=='上下并排':
-                plot.setPreferredHeight(max(1,(rect.height()-height*bands-60)/n)+(60 if i==n-1 else 0))
+                plot.setPreferredHeight(max(1,(rect.height()-height*bands-self.axis_height)/n)+(self.axis_height if i==n-1 else 0))
             elif self.cfg['mode']=='左右并排':
-                plot.setPreferredWidth(max(1,(rect.width()-84)/n)+(84 if i==0 else 0))
+                plot.setPreferredWidth(max(1,(rect.width()-self.axis_width)/n)+(self.axis_width if i==0 else 0))
 
     def divider(self,plot,vertical):
         line=QGraphicsLineItem(plot.vb)
@@ -93,11 +100,19 @@ class PlotCanvas:
         align()
         plot.divider=line
 
-    def draw(self):
+    def draw(self,*,axis_change=False):
+        # Switching a Y axis in overlay mode leaves the grid and residual rows
+        # intact. Reuse their widgets rather than tearing down the whole scene.
+        reuse=(axis_change and self.cfg['mode']=='叠加' and len(self.plots)==1
+               and bool(self.residual_plots))
+        old_main=self.plots[0] if reuse else None
+        old_strips=self.residual_plots if reuse else []
+        for signal,slot in getattr(self,'range_followers',()):
+            signal.disconnect(slot)
+        self.range_followers=[]
         for plot,view in self.right_views.items():
             plot.vb.sigResized.disconnect(self.align_right)
             plot.getAxis('right').unlinkFromView()
-            view.setXLink(None)
             view.clear()
             self.graph.scene().removeItem(view)
             view.close()
@@ -109,7 +124,15 @@ class PlotCanvas:
         self.guides.clear_notes()
         self.guides.lines.clear()
         self.plots=[]
-        self.graph.clear()
+        if not reuse: self.graph.clear()
+        sizes=pl.fonts(self.cfg)
+        self.axis_width=84+max(0,sizes['ticks']-10)*6+max(0,sizes['axis']-10)*2
+        self.axis_height=60+2*(max(0,sizes['axis']-10)+max(0,sizes['ticks']-10))
+        axis_style={'font-size':f"{sizes['axis']}pt"}
+        legend_size=f"{sizes['legend']}pt"
+        tick_font=QFont(self.font())
+        tick_font.setPointSize(sizes['ticks'])
+        self.chart_title.setStyleSheet(f"font-size:{sizes['title']}pt;font-weight:600;color:#152c40;background:white;padding:5px")
         title=self.cfg.get('title','').strip()
         self.chart_title.setText(title)
         self.chart_title.setVisible(bool(title and self.compared()))
@@ -121,6 +144,10 @@ class PlotCanvas:
         try:
             visible=[]
             data=self.data(visible)
+            self.residual_rows,groups,limit=pl.residual_layout(data,cfg)
+            if reuse and len(groups)!=len(old_strips):
+                reuse=False
+                self.graph.clear()
             if not data:
                 self.graph.addLabel("原始数据已变化，请核对拟合记录")
                 return
@@ -129,46 +156,59 @@ class PlotCanvas:
             horizontal=cfg['mode']=='左右并排'
             separate=vertical or horizontal
             dual=len(sides)>1 and not separate
-            self.residual_rows,groups,limit=pl.residual_layout(data,cfg)
             self.graph.ci.layout.setSpacing(0)
             if not hasattr(self,'panel_connection'):
                 self.panel_connection=self.graph.ci.geometryChanged.connect(self.balance_panels)
             shared=pl.shared_bounds(data,cfg,vertical) if separate else None
             for i,(name,x,y,c,ls,lw,side) in enumerate(data):
                 if not i or separate:
-                    plot=self.graph.addPlot(row=self.residual_rows+(i if vertical else 0),col=i if horizontal else 0,
-                                            viewBox=FixedView(),enableMenu=False)
+                    if reuse:
+                        plot=old_main
+                        plot.clear()
+                        if plot.legend: plot.legend.clear()
+                        if not dual: plot.getAxis('right').linkToView(plot.vb)
+                        if not pl.limits(cfg,'x'): plot.vb.enableAutoRange(axis='x')
+                        if not pl.limits(cfg,'y2' if not dual and side=='right' else 'y'):
+                            plot.vb.enableAutoRange(axis='y')
+                    else:
+                        plot=self.graph.addPlot(row=self.residual_rows+(i if vertical else 0),col=i if horizontal else 0,
+                                                viewBox=FixedView(),enableMenu=False)
                     frame_plot(plot)
+                    for edge in ('left','right','bottom'):
+                        plot.getAxis(edge).setTickFont(tick_font)
                     self.plots.append(plot)
                     plot.right_only=not horizontal and not dual and side=='right'
                     bottom=not vertical or i==len(data)-1
                     plot.showGrid(x=True,y=True,alpha=0.12)
-                    plot.getAxis('bottom').setHeight(60)
-                    plot.setLabel('bottom',pl.axis(cfg,'x'))
+                    plot.getAxis('bottom').setHeight(self.axis_height)
+                    plot.setLabel('bottom',pl.axis(cfg,'x'),**axis_style)
                     plot.showAxis('bottom',bottom)
                     plot.showAxis('left',not plot.right_only and not (horizontal and i))
                     plot.showAxis('right',dual or plot.right_only)
                     header=cfg.get('legend_header','').strip()
                     if cfg.get('legend_show',True) and (header or any(r[0] for r in ([data[i]] if separate else data))):
-                        plot.addLegend(offset=POSITIONS[cfg.get('legend_position','upper left')],labelTextColor='#20384c')
-                        if header:
+                        plot.addLegend(offset=POSITIONS[cfg.get('legend_position','upper left')],labelTextColor='#20384c',labelTextSize=legend_size)
+                        if header and not reuse:
                             legend=plot.legend
-                            legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left')
+                            legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left',size=legend_size)
                             legend.layout.addItem(pg.LabelItem(''),0,0)
                             legend.layout.addItem(legend.heading,0,1)
                             legend.updateSize()
                     if vertical:
                         plot.setXRange(*shared,padding=0)
-                        if i: plot.setXLink(self.plots[0])
+                        if i: self.follow_x(self.plots[0].vb,plot.vb)
                         if len(sides)>1:
-                            plot.layout.setContentsMargins(84 if plot.right_only else 0,0,0 if plot.right_only else 84,0)
+                            plot.layout.setContentsMargins(self.axis_width if plot.right_only else 0,0,0 if plot.right_only else self.axis_width,0)
                     elif bounds:=pl.limits(cfg,'x'): plot.setXRange(*bounds,padding=0)
                     if horizontal:
                         plot.setYRange(*shared,padding=0)
-                        if i: plot.setYLink(self.plots[0])
+                        if i:
+                            signal=self.plots[0].vb.sigYRangeChanged
+                            signal.connect(plot.vb.sync_y)
+                            self.range_followers.append((signal,plot.vb.sync_y))
                         else:
-                            plot.getAxis('left').setWidth(84)
-                            plot.setLabel('left',pl.common_label(data,cfg))
+                            plot.getAxis('left').setWidth(self.axis_width)
+                            plot.setLabel('left',pl.common_label(data,cfg),**axis_style)
                     if separate and i:
                         self.divider(plot,vertical)
                     if dual:
@@ -176,17 +216,17 @@ class PlotCanvas:
                         self.right_views[plot]=view
                         self.graph.scene().addItem(view)
                         plot.getAxis('right').linkToView(view)
-                        view.setXLink(plot.vb)
                         view.setZValue(-1)
                         plot.vb.sigResized.connect(self.align_right)
                         self.align_right()
                         if not pl.limits(cfg,'x'):
                             import numpy as np
                             plot.setXRange(min(np.nanmin(r[1]) for r in data),max(np.nanmax(r[1]) for r in data))
+                        self.follow_x(plot.vb,view)
                     for axis in ([] if horizontal else sides if dual else [side]):
                         k='y2' if axis=='right' else 'y'
-                        plot.getAxis(axis).setWidth(84)
-                        plot.setLabel(axis,pl.axis(cfg,k))
+                        plot.getAxis(axis).setWidth(self.axis_width)
+                        plot.setLabel(axis,pl.axis(cfg,k),**axis_style)
                         target=view if dual and axis=='right' else plot.vb
                         if bounds:=pl.limits(cfg,k): target.setYRange(*bounds,padding=0)
                 style=dict(zip(['-','--',':','-.'],[Qt.SolidLine,Qt.DashLine,Qt.DotLine,Qt.DashDotLine]))
@@ -199,7 +239,11 @@ class PlotCanvas:
                 self.curve_items[visible[i]]=curve
             for row,col,indices in groups:
                 main=self.plots[col]
-                strip=self.graph.addPlot(row=row,col=col,viewBox=FixedView(),enableMenu=False)
+                if reuse:
+                    strip=old_strips[row]
+                    strip.clear()
+                else:
+                    strip=self.graph.addPlot(row=row,col=col,viewBox=FixedView(),enableMenu=False)
                 self.residual_plots.append(strip)
                 frame_plot(strip)
                 strip.hideAxis('bottom')
@@ -207,12 +251,15 @@ class PlotCanvas:
                 strip.showAxis('left',not right and not (horizontal and col))
                 strip.showAxis('right',right)
                 axis='right' if right else 'left'
-                strip.getAxis(axis).setWidth(84)
-                strip.setLabel(axis,'ΔI')
+                strip.getAxis(axis).setTickFont(tick_font)
+                strip.getAxis(axis).setWidth(self.axis_width)
+                strip.setLabel(axis,'ΔI',**axis_style)
                 if dual or (vertical and len(sides)>1):
-                    strip.layout.setContentsMargins(0,0,84,0)
+                    strip.layout.setContentsMargins(1,1,self.axis_width+1,1)
+                elif reuse:
+                    strip.layout.setContentsMargins(1,1,1,1)
                 strip.setYRange(-limit,limit,padding=0)
-                strip.setXLink(main)
+                self.follow_x(main.vb,strip.vb)
                 strip.addLine(y=0,pen=pg.mkPen('#78838e',style=Qt.DashLine))
                 for j in indices:
                     name,x,_,c,ls,lw,_=data[j]

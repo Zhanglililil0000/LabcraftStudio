@@ -1,4 +1,5 @@
 from .history import editing
+from .plotting import fonts
 import math
 from functools import partial
 
@@ -331,6 +332,10 @@ class Guides(QWidget):
                     movable=not g['lock'],pen=pen,hoverPen=pg.mkPen(g['color'],width=g['width']+1),
                     label='{value:.9g}' if g['label'] else None,
                     labelOpts=dict(position=.85,color=g['color'],fill=(255,255,255,215)))
+                if g['label']:
+                    font=self.font()
+                    font.setPointSize(fonts(self.host.cfg)['guide'])
+                    line.label.setFont(font)
                 line.setZValue(8)
                 line.sigPositionChangeFinished.connect(lambda obj:setattr(obj,"history_started",False))
                 line.sigPositionChanged.connect(partial(self.dragged,i))

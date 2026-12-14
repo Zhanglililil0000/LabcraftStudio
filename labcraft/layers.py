@@ -1,7 +1,7 @@
 from .history import editing
 from pathlib import Path
 from PySide6.QtWidgets import *
-from PySide6.QtCore import Qt,Signal
+from PySide6.QtCore import Qt,Signal,QSize
 from PySide6.QtGui import QColor,QIcon,QPixmap
 import pyqtgraph as pg
 from . import plotting as pl
@@ -27,6 +27,12 @@ class FixedView(pg.ViewBox):
 
     def wheelEvent(self,event,axis=None):
         event.accept()
+
+    def sync_x(self,source,bounds):
+        self.setXRange(*bounds,padding=0)
+
+    def sync_y(self,source,bounds):
+        self.setYRange(*bounds,padding=0)
 
 
 class Canvas(pg.GraphicsLayoutWidget):
@@ -100,7 +106,6 @@ class Layers:
         self.chart_title=QLabel()
         self.chart_title.setTextFormat(Qt.PlainText)
         self.chart_title.setAlignment(Qt.AlignCenter)
-        self.chart_title.setStyleSheet('font-size:17px;font-weight:600;color:#152c40;background:white;padding:5px')
         self.chart_title.setWordWrap(True)
         self.chart_title.hide()
         body.addWidget(self.chart_title)
@@ -128,33 +133,69 @@ class Layers:
         box=QVBoxLayout(tab)
         box.setContentsMargins(6,5,6,5)
         self.tabs.addTab(tab,'图层')
+        tab.setObjectName("layerPanel")
+        tab.setStyleSheet("""
+            #layerPanel QLabel {padding:1px}
+            #layerPanel QToolButton {padding:4px 6px;border-radius:4px;color:#23516a}
+            #layerPanel QToolButton:hover,#layerPanel QToolButton:checked {background:#d9edf3}
+            #layerPanel QToolButton:disabled {color:#93a5b0}
+            #layerPanel QToolButton#addLayer {background:#086984;color:white}
+            #layerPanel QListWidget {padding:2px}
+            #layerPanel QListWidget::item {padding:2px 4px}
+            #layerPanel QComboBox,#layerPanel QLineEdit,#layerPanel QDoubleSpinBox {
+                padding:3px;background:white;border:1px solid #d5dfe7;border-radius:4px}
+        """)
+        box.setSpacing(5)
+        actions=QHBoxLayout()
+        actions.setSpacing(2)
+        box.addLayout(actions)
+        self.layer_count=QLabel()
+        actions.addWidget(self.layer_count)
+        actions.addStretch()
+        self.layer_tools=[]
+        for label,tip,fn in [
+                ('＋ 添加','添加左侧选中的光谱 (Ctrl+D)',self.add_selected),
+                ('↑','上移图层',lambda:self.shift(-1)),('↓','下移图层',lambda:self.shift(1)),
+                ('移除','移除当前图层 (Delete)',self.remove_layer),('清空','移除所有图层',self.clear_layers)]:
+            btn=QToolButton()
+            btn.setText(label)
+            btn.setToolTip(tip)
+            btn.clicked.connect(fn)
+            actions.addWidget(btn)
+            self.layer_tools.append(btn)
+        self.layer_tools[0].setObjectName('addLayer')
         self.stack=LayerList()
+        self.stack.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.stack.setTextElideMode(Qt.ElideMiddle)
+        self.stack.setUniformItemSizes(True)
+        self.stack.setIconSize(QSize(12,12))
         self.stack.itemDoubleClicked.connect(self.locate_layer)
         self.stack.removeRequested.connect(self.remove_layer)
-        self.stack.setMinimumHeight(76)
+        self.stack.setMinimumHeight(84)
         self.stack.setDragDropMode(QAbstractItemView.InternalMove)
         self.stack.model().rowsMoved.connect(self.reorder)
         self.stack.currentRowChanged.connect(self.edit_layer)
         self.stack.itemChanged.connect(self.visibility)
         box.addWidget(self.stack,1)
-        buttons=QHBoxLayout()
-        for label,fn in [('＋ 选中',self.add_selected),('↑',lambda:self.shift(-1)),('↓',lambda:self.shift(1)),('移除',self.remove_layer),('清空',self.clear_layers)]:
-            btn=QPushButton(label)
-            btn.setMinimumWidth(26)
-            btn.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
-            btn.clicked.connect(fn)
-            buttons.addWidget(btn)
-        buttons.setStretch(0,3)
-        buttons.setStretch(1,1)
-        buttons.setStretch(2,1)
-        buttons.setStretch(3,2)
-        buttons.setStretch(4,2)
-        box.addLayout(buttons)
         self.editor=QWidget()
-        grid=QGridLayout(self.editor)
+        controls=QVBoxLayout(self.editor)
+        controls.setContentsMargins(0,0,0,0)
+        controls.setSpacing(5)
+        style=QHBoxLayout()
+        style.setSpacing(5)
+        controls.addLayout(style)
+        self.layer_details=QWidget()
+        grid=QGridLayout(self.layer_details)
         grid.setContentsMargins(0,0,0,0)
+        grid.setHorizontalSpacing(5)
+        grid.setVerticalSpacing(4)
+        grid.setColumnStretch(1,1)
+        grid.setColumnStretch(3,1)
         self.x,self.y=QComboBox(),QComboBox()
-        self.color=QPushButton('颜色')
+        self.color=QPushButton()
+        self.color.setFixedSize(28,24)
+        self.color.setToolTip('更改曲线颜色')
+        self.color.setAccessibleName('曲线颜色')
         self.color.clicked.connect(self.choose_color)
         self.styleBox=QComboBox()
         self.styleBox.addItems(['实线','虚线','点线','点划线'])
@@ -164,16 +205,17 @@ class Layers:
         self.widthBox.setSuffix(' px')
         for i,widget in enumerate([QLabel('X'),self.x,QLabel('Y'),self.y]):
             grid.addWidget(widget,0,i)
-        grid.addWidget(self.color,1,0,1,2)
-        grid.addWidget(self.styleBox,1,2,1,2)
-        grid.addWidget(QLabel('线宽'),2,0)
-        grid.addWidget(self.widthBox,2,1)
         self.sideBox=QComboBox()
         self.sideBox.addItems(['左 Y 轴','右 Y 轴'])
         self.sideBox.currentIndexChanged.connect(self.set_side)
-        grid.addWidget(self.sideBox,2,2,1,2)
+        self.styleBox.setToolTip('线型')
+        self.widthBox.setToolTip('线宽')
+        self.sideBox.setToolTip('纵坐标轴')
+        self.widthBox.setMinimumWidth(76)
+        for widget,stretch in [(self.color,0),(self.styleBox,1),(self.widthBox,1),(self.sideBox,1)]:
+            style.addWidget(widget,stretch)
         self.transform={}
-        for key,title,row,col in [('scale','倍率',3,0),('offset','偏移',3,2)]:
+        for key,title,row,col in [('scale','倍率',1,0),('offset','偏移',1,2)]:
             field=QLineEdit()
             grid.addWidget(QLabel(title),row,col)
             grid.addWidget(field,row,col+1)
@@ -188,8 +230,22 @@ class Layers:
         self.residual_mode.addItems(['残差叠加','残差分行'])
         self.residual_mode.setToolTip('所有已勾选的拟合共用纵轴尺度。左右并排时各列独立显示。')
         self.residual_toggle.setToolTip('在主图上方显示实验值 − 拟合值，使用原始强度')
-        grid.addWidget(self.residual_toggle,4,0,1,2)
-        grid.addWidget(self.residual_mode,4,2,1,2)
+        options=QHBoxLayout()
+        options.setSpacing(5)
+        controls.addLayout(options)
+        self.details_button=QToolButton()
+        self.details_button.setText('数据与变换')
+        self.details_button.setToolTip('选择 X、Y 列，设置倍率与偏移')
+        self.details_button.setCheckable(True)
+        self.details_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.details_button.setArrowType(Qt.RightArrow)
+        self.details_button.toggled.connect(self.toggle_layer_details)
+        options.addWidget(self.details_button)
+        options.addStretch()
+        options.addWidget(self.residual_toggle)
+        options.addWidget(self.residual_mode)
+        controls.addWidget(self.layer_details)
+        self.layer_details.hide()
         self.residual_toggle.clicked.connect(self.set_residual)
         self.residual_mode.activated.connect(self.set_residual)
         self.residual_toggle.hide()
@@ -217,6 +273,47 @@ class Layers:
     def axis_changed(self):
         self.cfg.update({k:v.text() for k,v in self.axes.items()})
         self.draw()
+
+    @editing('绘图区字号')
+    def edit_plot_fonts(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle('绘图区字号')
+        form=QFormLayout(dialog)
+        fields={}
+        for key,label in [('title','图表标题'),('axis','坐标轴标题与单位'),('ticks','坐标刻度'),
+                          ('legend','图例与首行说明'),('guide','辅助线坐标')]:
+            field=QSpinBox()
+            field.setObjectName(key)
+            field.setRange(6,36)
+            field.setSuffix(' pt')
+            field.setValue(pl.fonts(self.cfg)[key])
+            form.addRow(label,field)
+            fields[key]=field
+        form.addRow(QLabel('应用于当前绘图和图片导出。图内说明文本保留各自字号。'))
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
+        form.addRow(buttons)
+        previous=self.cfg.get('fonts')
+        def preview():
+            values={k:b.value() for k,b in fields.items()}
+            if values==pl.FONT_DEFAULTS:
+                self.cfg.pop('fonts',None)
+            else:
+                self.cfg['fonts']=values
+            self.draw()
+        def reset():
+            for k,b in fields.items():
+                b.blockSignals(True)
+                b.setValue(pl.FONT_DEFAULTS[k])
+                b.blockSignals(False)
+            preview()
+        for field in fields.values(): field.valueChanged.connect(preview)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(reset)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if not dialog.exec():
+            if previous is None: self.cfg.pop('fonts',None)
+            else: self.cfg['fonts']=previous
+            self.draw()
 
     def edit_ranges(self):
         for k,pair in self.ranges.items():
@@ -310,7 +407,11 @@ class Layers:
             self.render_layers()
         dialog.deleteLater()
 
-    def render_layers(self,index=None):
+    def toggle_layer_details(self,expanded):
+        self.details_button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.layer_details.setVisible(expanded)
+
+    def render_layers(self,index=None,*,axis_change=False):
         if index is None: index=max(0,self.stack.currentRow())
         self.stack.blockSignals(True)
         self.stack.clear()
@@ -324,15 +425,23 @@ class Layers:
             if layer.get('name'): text=layer['name']
             elif names[Path(key).name]>1:
                 text+=f"   ·   {Path(key).parent.name or '/'}"
-            text=('右  ' if layer.get('side')=='right' else '左  ')+text+f"   ·   Y{layer['y']+1}" 
-            item=QListWidgetItem(QIcon(icon),text,self.stack)
-            item.setToolTip(key)
+            side='右' if layer.get('side')=='right' else '左'
+            column=f"Y{layer['y']+1}"
+            detail=f"{side}轴 · {column}"
+            if 'fit' not in layer:
+                text+=f"  ·  {column}"
+            item=QListWidgetItem(QIcon(icon),f"{side}  {text}",self.stack)
+            item.setSizeHint(QSize(1,max(28,self.stack.fontMetrics().height()+10)))
+            item.setToolTip(f"{text}\n{key}\n{detail} · 双击定位源光谱")
             item.setCheckState(Qt.Checked if layer['visible'] else Qt.Unchecked)
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
         self.stack.setCurrentRow(min(index,len(self.layers)-1))
         self.stack.blockSignals(False)
         self.edit_layer(self.stack.currentRow())
-        self.draw()
+        if self.stack.currentItem():
+            self.stack.scrollToItem(self.stack.currentItem())
+        if axis_change: self.draw(axis_change=True)
+        else: self.draw()
 
     @editing('图层可见性')
     def visibility(self,item):
@@ -342,6 +451,7 @@ class Layers:
     @editing('图层顺序')
     def reorder(self,parent,start,end,dest,row):
         self.layers.insert(row-int(row>start),self.layers.pop(start))
+        self.edit_layer(self.stack.currentRow())
         self.draw()
 
     @editing('图层顺序')
@@ -372,6 +482,10 @@ class Layers:
         self.draw()
 
     def edit_layer(self,i):
+        self.layer_count.setText(f'图层 {len(self.layers)}')
+        for button,enabled in zip(self.layer_tools[1:],(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
+            button.setEnabled(enabled)
+        self.editor.setVisible(i>=0)
         fit=i>=0 and self.layers[i].get('output')=='拟合强度' and self.layers[i].get('component') is None
         self.residual_toggle.setVisible(fit)
         self.residual_mode.setVisible(fit)
@@ -384,7 +498,7 @@ class Layers:
             self.y.clear()
             if i<0: return
             layer=self.layers[i]
-            self.color.setStyleSheet('background:'+layer['color']+';color:white')
+            self.color.setStyleSheet('background:'+layer['color']+';border:1px solid #adbfcb;border-radius:4px')
             self.sideBox.setCurrentIndex(int(layer.get("side")=="right"))
             self.styleBox.setCurrentIndex(['-','--',':','-.'].index(layer['style']))
             self.widthBox.setValue(layer['width'])
@@ -406,7 +520,7 @@ class Layers:
         i=self.stack.currentRow()
         if self.updating or i<0: return
         self.layers[i]['side']='right' if index else 'left'
-        self.render_layers(i)
+        self.render_layers(i,axis_change=True)
 
     @editing('图层颜色')
     def choose_color(self):
@@ -415,7 +529,7 @@ class Layers:
         color=QColorDialog.getColor(QColor(self.layers[i]['color']),self)
         if color.isValid():
             self.layers[i]['color']=color.name()
-            self.color.setStyleSheet('background:'+color.name()+';color:white')
+            self.color.setStyleSheet('background:'+color.name()+';border:1px solid #adbfcb;border-radius:4px')
             pix=QPixmap(14,14)
             pix.fill(color)
             self.stack.blockSignals(True)
