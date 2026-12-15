@@ -108,7 +108,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         head.addWidget(self.add_field)
         panel.addLayout(head)
         self.fields={}
-        self.basic=('pol','sample')
+        self.basic=('kind','pol','sample')
         self.field_actions={}
         self.meta_rows=[]
         self.pending_meta={}
@@ -118,24 +118,33 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.form=QFormLayout()
         panel.addLayout(self.form)
         for key,title,hint in [
+            ('kind','数据类型','请选择'),
+            ('rate','激光重复频率','如 1 kHz、80 MHz'),
+            ('excitation','激发波长 (nm)','如 532'),
             ('pol','偏振','SSP、PPP、PSP…'),('sample','样品','Air / ACN–water'),
             ('date','实验日期','YYYY-MM-DD'),('concentration','浓度','x = 0.0088'),
             ('temp','温度','25 °C'),('vis','VIS / NIR','532 nm · 400 mW'),
             ('ir','IR','3000 cm⁻¹ · 30 mW'),('angle','入射角','VIS / IR (°)'),
             ('time','采集时间','100 s × 3'),('ref','参考 / 归一化','Quartz / Au'),
             ('conditions','实验条件','pH、电位、湿度等'),('note','备注','其他记录')]:
-            if key=='pol':
+            if key in ('pol','kind'):
                 box=QComboBox()
                 box.setEditable(True)
                 box.setInsertPolicy(QComboBox.NoInsert)
-                box.addItems(['','SSP','PPP','SPS','PSS','PSP','SPP','PPS','SSS'])
                 editor=box.lineEdit()
-                box.activated.connect(lambda _:self.queue_meta('pol'))
+                if key=='kind':
+                    editor.setReadOnly(True)
+                    box.addItems(['SFG','SHG','Raman','IR-AS','time-dependent','其他'])
+                    box.activated.connect(self.change_kind)
+                else:
+                    box.activated.connect(lambda _:self.queue_meta('pol'))
             else:
                 box=editor=QLineEdit()
             editor.setPlaceholderText(hint)
             editor.textEdited.connect(lambda _,k=key:self.queue_meta(k))
             editor.editingFinished.connect(self.flush_meta)
+            if key=='rate':
+                editor.editingFinished.connect(self.collapse_empty_rate)
             self.fields[key]=(box,editor,hint)
             self.form.addRow(title,box)
             if key not in self.basic:

@@ -8,6 +8,35 @@ from .browser import BIN
 
 
 class ExperimentInfo:
+    def collapse_empty_rate(self):
+        if 'rate' in self.pending_meta or self.fields['rate'][1].text().strip():
+            return
+        if any(json.loads(row['meta']).get('rate','').strip() for row in self.meta_rows):
+            return
+        self.field_actions['rate'][0].setChecked(False)
+        self.toggle_field('rate',False)
+
+    def polarization_options(self,kind):
+        options={'SFG':['SSP','PPP','SPS','PSS','PSP','SPP','PPS','SSS'],
+                 'Raman':['HV','VH','HH','VV'],'SHG':['PP','PS','SP','SS'],
+                 'IR-AS':['P','S']}.get(kind,[])
+        box,editor,_=self.fields['pol']
+        value=editor.text()
+        box.clear()
+        box.addItems(['',*options])
+        editor.setText(value)
+        editor.setPlaceholderText('、'.join(options) or '自定义偏振')
+        return options
+
+    def change_kind(self,index):
+        kind=self.fields['kind'][0].itemText(index)
+        self.queue_meta('kind')
+        # Preserve existing and custom polarizations during batch edits.
+        self.polarization_options(kind)
+        if kind=='Raman':
+            self.field_actions['excitation'][0].setChecked(True)
+            self.form.setRowVisible(self.fields['excitation'][0],True)
+
     def toggle_field(self,key,visible):
         box,editor,_=self.fields[key]
         if not visible and (editor.text().strip() or key in self.pending_meta):
@@ -91,13 +120,19 @@ class ExperimentInfo:
         self.meta_status.setText('回收站 · 只读' if recycled else '修改将应用到全部选中项' if len(rows)>1 else '')
         self.add_field.setEnabled(bool(rows))
         for k,(box,editor,hint) in self.fields.items():
-            values={str(m.get(k,'')) for m in metas}
+            values={str(m.get(k,'SFG' if k=='kind' else '')) for m in metas}
+            if k=='kind':
+                box.setCurrentIndex(box.findText(next(iter(values))) if len(values)==1 else -1)
+                self.polarization_options(editor.text())
+            if k=='pol' and len(values)==1:
+                hint=editor.placeholderText()
             editor.setPlaceholderText('多个值' if len(values)>1 else hint)
             editor.setText(next(iter(values)) if len(values)==1 else '')
             box.setEnabled(bool(rows))
             if k in self.field_actions:
                 action,title=self.field_actions[k]
                 filled=any(v.strip() for v in values)
-                action.setChecked(filled)
+                show=filled or (k=='excitation' and self.fields['kind'][1].text()=='Raman')
+                action.setChecked(show)
                 action.setEnabled(not filled)
-                self.form.setRowVisible(box,filled)
+                self.form.setRowVisible(box,show)

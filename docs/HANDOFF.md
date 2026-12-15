@@ -8,8 +8,10 @@
 
 ```powershell
 git status --short
+python -m tests.test_voigt
 python -m tests.test_fit
 python -m tests.test_global_fit
+python -m tests.test_modalities
 python -m tests.test_snr
 python -m tests.test_workflow
 python -m tests.test_app

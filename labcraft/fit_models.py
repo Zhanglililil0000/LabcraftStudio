@@ -8,6 +8,11 @@ SOURCE = Path(__file__).with_name("models") / "LorenzianFitting.ipf"
 MODEL = "sfg_lor@1"
 CHARGED = "sfg_lor_ChargedInterface@1"
 SOURCES = {MODEL: SOURCE, CHARGED: SOURCE.with_name("LorentzianFitting_ChargedInterface.ipf")}
+VOIGT = "sfg_voigt_int_MultiPeak@1"
+FADDEEVA = "sfg_voigt@1"
+SOURCES.update({VOIGT: SOURCE.with_name("SFG_Voigt_int.ipf"),
+                FADDEEVA: SOURCE.with_name("SFG_Complex_Voigt.ipf")})
+TITLES = {VOIGT:"Voigt", FADDEEVA:"Faddeeva"}
 OUTPUTS = ("拟合强度", "实部", "虚部")
 DESCRIPTION = """sfg_lor  ·  v1    多峰 Lorentzian
 χ = K0 + i K1 + Σ A / (ω₀ − x − i Γ)
@@ -22,10 +27,22 @@ K0、K1 为非共振实部、虚部。每峰依次填写振幅、中心波数、
 Igor 返回 |χ|²。总谱和单峰的实部、虚部均由复响应重建。"""}
 
 
+_WIDTHS = """K0、K1 为非共振实部、虚部。每峰 A、ω₀、Γ（洛伦兹 HWHM）、σ（高斯标准差）。
+宽度和中心单位为 cm⁻¹。高斯 FWHM ≈ 2.35482 σ。总强度为 |χ|²。"""
+DESCRIPTIONS[VOIGT] = """sfg_voigt_int_MultiPeak · Voigt 数值卷积
+对 A/(ω₀ − ξ − iΓ) 作高斯加权平均，半区间 2.5|σ|，N = 430。
+强度取 |Γ|，实虚部按 IPF 辅助函数保留 Γ 符号。
+""" + _WIDTHS
+DESCRIPTIONS[FADDEEVA] = """sfg_voigt · Faddeeva 复 Voigt
+每峰 i A √π w((x − ω₀ + i|Γ|)/s) / s，s = √2 |σ|。
+按函数体使用 σ 而非文件头所述 FWHM。σ < 10⁻¹² 时使用洛伦兹项。
+""" + _WIDTHS
+
+
 def stride(model):
     if model not in SOURCES:
         raise ValueError("无法识别拟合模型版本")
-    return 4 if model == CHARGED else 3
+    return 3 if model == MODEL else 4
 
 
 def peak_count(values,model):
@@ -38,6 +55,8 @@ def parameters(count,model=MODEL):
         names.extend([f"A{i} · 振幅", f"ω{i} · 中心 (cm⁻¹)", f"Γ{i} · HWHM (cm⁻¹)"])
         if model == CHARGED:
             names.append(f"φ{i} · 相位 (°)")
+        elif model in TITLES:
+            names.append(f"σ{i} · 高斯标准差 (cm⁻¹)")
     return names
 
 
@@ -46,12 +65,18 @@ def validate(values,model=MODEL):
     size=stride(model)
     if w.ndim != 1 or len(w) < 2+size or (len(w)-2) % size or not np.isfinite(w).all():
         raise ValueError(f"{model.split('@')[0]} 需要 2 + {size}N 个有限数值，请核对函数及系数表")
-    if np.any(w[4::size] <= 0):
+    if model in TITLES:
+        sigma=w[5::size]
+        if model==VOIGT:
+            sigma=abs(sigma)
+        if np.any((w[4::size]==0) & (sigma<1e-12)):
+            raise ValueError("洛伦兹和高斯有效宽度不能同时为零")
+    elif np.any(w[4::size] <= 0):
         raise ValueError("每个峰的半高半宽必须大于零")
     return w
 
 
-def response(x, values, component=None, model=MODEL):
+def response(x, values, component=None, model=MODEL, *, helper=False):
     w = validate(values,model)
     peaks=w[2:].reshape(-1,stride(model))
     if component is not None and not 0 <= component <= len(peaks):
@@ -61,6 +86,13 @@ def response(x, values, component=None, model=MODEL):
         if component is not None and i != component:
             continue
         amplitude,center,width=peak[:3]
+        if model in TITLES:
+            from .voigt import peak as voigt_peak
+            numerical=model==VOIGT
+            gamma=width if numerical and helper else abs(width)
+            sigma=abs(peak[3]) if numerical else peak[3]
+            z += amplitude*voigt_peak(x,center,gamma,sigma,numerical)
+            continue
         if model==CHARGED:
             amplitude=amplitude*np.exp(1j*np.deg2rad(peak[3]))
         z += amplitude / (center - x - 1j * width)
@@ -82,7 +114,7 @@ def check(data, record):
 def derived(data, record, output, component=None):
     check(data, record)
     x, y = record["x"], record["y"]
-    z = response(data[:, x], record["values"],component,record["model"])
+    z = response(data[:, x], record["values"],component,record["model"],helper=output in ("实部","虚部"))
     result = data.astype(float, copy=True)
     result[:, y] = {
         "拟合强度": lambda: abs(z)**2,

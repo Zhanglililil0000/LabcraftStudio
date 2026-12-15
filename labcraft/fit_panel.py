@@ -21,7 +21,8 @@ from .spectra import read
 def model_picker():
     box=QComboBox()
     for key in models.SOURCES:
-        box.addItem(key.split("@")[0],key)
+        title=models.TITLES.get(key)
+        box.addItem((title+" · " if title else "")+key.split("@")[0],key)
     return box
 
 
@@ -170,9 +171,11 @@ class ParameterDialog(QDialog):
             old=models.parameters(self.count.value(),self.model)
             for i in range(self.grid.rowCount()):
                 self.drafts[old[i]]=[self.grid.item(i,j).text() for j in (1,2)]
+        if self.name.text()==models.TITLES.get(self.model,"Lorentzian"):
+            self.name.setText(models.TITLES.get(self.function.currentData(),"Lorentzian"))
         self.model=self.function.currentData()
         self.help.setText("每峰依次为振幅、中心、半高半宽"+
-                          ("、相位（°）" if self.model==models.CHARGED else "")+"。误差可留空。")
+                          ("、相位（°）" if self.model==models.CHARGED else "、高斯标准差 σ" if self.model in models.TITLES else "")+"。误差可留空。")
         if hasattr(self,"raw"):
             self.preview()
             return

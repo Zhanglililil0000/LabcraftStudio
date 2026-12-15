@@ -52,7 +52,11 @@ class PlotCanvas:
                 labels=list(labels)
                 labels[layer['y']]=layer['output']
             column=labels[layer['y']].upper()
-            pol=column if len(column)==3 and set(column)<=set('SP') else m.get('pol')
+            m.setdefault('kind','SFG')
+            if m['kind']=='Raman':
+                pol=column if column in ('HV','VH','HH','VV') else m.get('pol')
+            else:
+                pol=column if m['kind']=='SFG' and len(column)==3 and set(column)<=set('SP') else m.get('pol')
             label=' · '.join(filter(None,[m.get('sample'),pol,m.get('concentration'),r['id'] if names[r['name']]>1 else r['name']]))
             values=dict(m,pol=pol,file=r['name'],layer=layer.get('name') or Path(r['name']).stem,
                         folder=Path(r['id']).parent.name or self.cat.root.name,path=r['id'],

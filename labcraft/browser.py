@@ -367,6 +367,8 @@ class Browsing:
             key=node.data(0,Qt.UserRole)
             if key:
                 menu.addAction('创建新图层…',lambda:self.named_layer(key))
+                if str(key).lower().endswith('.csv'):
+                    menu.addAction('编辑 CSV 表头…',lambda:self.edit_header(key))
                 menu.addAction('创建数据备份',lambda:self.backup_data(key))
                 menu.addAction('去除宇宙射线 / 异常点…',lambda:self.clean_data(key))
 

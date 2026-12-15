@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                 QLineEdit, QPushButton, QMessageBox, QFormLayout, QSpinBox,
                                 QDoubleSpinBox, QFrame, QWidget, QCheckBox)
@@ -100,6 +101,54 @@ class Document:
         else: raise ValueError('无法无损保留文件编码，未处理')
         self.labels,self.data,self.cols,self.rows=decode_table(self.text,True)
         if len(self.cols)<2: raise ValueError('需要至少两列数值')
+
+    def header_info(self):
+        start,line=self.rows[0]
+        separators=[c for c in ',;\t' if c in line]
+        if len(separators)!=1:
+            raise ValueError('只支持单一逗号、分号或制表符分隔的 CSV')
+        sep=separators[0]
+        count=len(line.split(sep))
+        prefix=self.text[:start]
+        lines=prefix.splitlines(keepends=True)
+        idx=next((i for i in reversed(range(len(lines))) if lines[i].strip()),None)
+        names=[f'Col {i+1}' for i in range(count)]
+        if idx is not None:
+            candidate=lines[idx].rstrip('\r\n')
+            fields=candidate.strip().lstrip('#').strip().split(sep)
+            # A partial first data row (e.g. 532,NaN) must never be replaced.
+            for field in fields:
+                try: float(field.strip(' "'))
+                except ValueError: continue
+                return sep,names,start,0
+            if len(fields)==count:
+                names=[v.strip(' "') for v in fields]
+                return sep,names,len(''.join(lines[:idx])),len(candidate)
+        return sep,names,start,0
+
+    def with_header(self,names,overwrite):
+        sep,old,start,length=self.header_info()
+        names=[v.strip() for v in names]
+        if len(names)!=len(old) or len(set(names))!=len(names):
+            raise ValueError('请为每一列填写不同的名称')
+        for name in names:
+            if not name or re.search(r'[,;\t"\r\n]',name) or name.startswith('#'):
+                raise ValueError('列名不能为空、以 # 开头或包含引号、换行及分隔符')
+            try: float(name)
+            except ValueError: continue
+            raise ValueError('请勿使用纯数字作为列名')
+        header=sep.join(names)
+        if not overwrite or not length:
+            start,length=self.rows[0][0],0
+            eol=re.search(r'\r\n|\n|\r',self.text)
+            header+=eol.group() if eol else '\n'
+        elif self.text[start:start+length].lstrip().startswith('#'):
+            header='# '+header
+        new=(self.text[:start]+header+self.text[start+length:]).encode(self.encoding)
+        result=Document(new)
+        if result.labels!=[names[i] for i in self.cols] or not np.array_equal(result.data,self.data,equal_nan=True):
+            raise ValueError('无法保留原始数据，未写入')
+        return new
 
     def changed(self,col,indices,means):
         chunks=[]
@@ -383,6 +432,53 @@ class Processing:
             self.rescan(force=True)
             self.cat.update([self.cat.files[dest.relative_to(self.cat.root).as_posix()]],meta)
             self.statusBar().showMessage('已备份 · '+dest.name,5000)
+        except Exception as exc: self.warn(exc)
+
+    def edit_header(self,key):
+        from PySide6.QtWidgets import QTableWidget,QTableWidgetItem,QDialogButtonBox
+        if not self.finish_meta(): return
+        try:
+            path=self.source_path(key)
+            doc=Document(path.read_bytes())
+            _,names,start,length=doc.header_info()
+            dialog=QDialog(self)
+            dialog.setWindowTitle('编辑 CSV 表头 · '+path.name)
+            layout=QVBoxLayout(dialog)
+            overwrite=QCheckBox('替换下方原列名所在行（取消勾选则保留该行并新增表头）')
+            overwrite.setChecked(bool(length) and not doc.text[start:start+length].lstrip().startswith('#'))
+            if length: layout.addWidget(overwrite)
+            else: layout.addWidget(QLabel('将在第一行数值前插入表头'))
+            table=QTableWidget(len(names),2)
+            table.setHorizontalHeaderLabels(['原列名 / 默认名','新列名'])
+            table.horizontalHeader().setStretchLastSection(True)
+            for i,name in enumerate(names):
+                item=QTableWidgetItem(name)
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                table.setItem(i,0,item)
+                table.setItem(i,1,QTableWidgetItem(name))
+            layout.addWidget(table)
+            buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            dialog.resize(480,330)
+            while dialog.exec():
+                try:
+                    new=doc.with_header([table.item(i,1).text() for i in range(len(names))],overwrite.isChecked())
+                except ValueError as exc:
+                    QMessageBox.warning(dialog,'检查列名',str(exc))
+                    continue
+                if new==doc.raw: return
+                if QMessageBox.question(self,'写回 CSV',f'将修改 {key} 的表头。继续？',
+                                        QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+                replace(path,doc.raw,new)
+                def reverse():
+                    replace(path,new,doc.raw)
+                    self.rescan(force=True)
+                self.remember('编辑 CSV 表头',inverse=reverse)
+                self.rescan(force=True)
+                self.statusBar().showMessage('表头已更新，可按 Ctrl+Z 撤回',5000)
+                return
         except Exception as exc: self.warn(exc)
 
     def clean_data(self,key):

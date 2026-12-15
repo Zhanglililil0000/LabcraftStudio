@@ -90,5 +90,7 @@ v0.4 Metadata, batch editing and filters
 
 ## 未发布
 
+- 接入 Voigt 数值卷积和 Faddeeva 复线形，支持普通与全局拟合记录、分峰及复响应导出。
+
 - 新增基线法信噪比测量，支持按光谱列保存结果。
 - README 增加模拟光谱练习、区间截图和拟合残差示例。

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
 )
-from .fit_models import MODEL, OUTPUTS, response
+from .fit_models import VOIGT, MODEL, OUTPUTS, response
 
 MAX_POINTS = 1000000
 
@@ -41,7 +41,10 @@ def sampling(x, mode, start, stop, count, step):
 
 def write_csv(path,x,values,component,selected,model=MODEL):
     z=response(x,values,component,model)
-    fields={"Intensity":lambda:abs(z)**2,"Real":lambda:z.real,"Imag":lambda:z.imag}
+    intensity=abs(z)**2
+    if model==VOIGT and any(v<0 for v in values[4::4]) and set(selected)&{"Real","Imag"}:
+        z=response(x,values,component,model,helper=True)
+    fields={"Intensity":lambda:intensity,"Real":lambda:z.real,"Imag":lambda:z.imag}
     if not selected:
         raise ValueError("请至少选择一项输出")
     data=np.column_stack([x]+[fields[k]() for k in selected])

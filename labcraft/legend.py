@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from .history import editing
 
 FIELDS={
+    'kind':'数据类型','rate':'激光重复频率','excitation':'激发波长 (nm)',
     'sample':'样品','pol':'偏振','concentration':'浓度','temp':'温度',
     'date':'实验日期','conditions':'实验条件','vis':'VIS / NIR','ir':'IR',
     'angle':'入射角','time':'采集时间','ref':'参考 / 归一化','note':'备注',

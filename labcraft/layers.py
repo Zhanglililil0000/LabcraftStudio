@@ -1,4 +1,5 @@
 from .history import editing
+import json
 from pathlib import Path
 from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt,Signal,QSize
@@ -215,6 +216,9 @@ class Layers:
         self.widthBox.setMinimumWidth(76)
         for widget,stretch in [(self.color,0),(self.styleBox,1),(self.widthBox,1),(self.sideBox,1)]:
             style.addWidget(widget,stretch)
+        self.x_conversion=QPushButton()
+        self.x_conversion.clicked.connect(self.convert_axis)
+        grid.addWidget(self.x_conversion,2,0,1,4)
         self.transform={}
         for key,title,row,col in [('scale','倍率',1,0),('offset','偏移',1,2)]:
             field=QLineEdit()
@@ -413,6 +417,9 @@ class Layers:
         self.layer_details.setVisible(expanded)
 
     def render_layers(self,index=None,*,axis_change=False):
+        if 'original_axis' in self.cfg and all(l.get('x_mode','raw')=='raw' for l in self.layers):
+            title,unit,limits=self.cfg.pop('original_axis')
+            self.set_x_display(title,unit,limits)
         if index is None: index=max(0,self.stack.currentRow())
         self.stack.blockSignals(True)
         self.stack.clear()
@@ -499,6 +506,9 @@ class Layers:
             self.y.clear()
             if i<0: return
             layer=self.layers[i]
+            mode=layer.get('x_mode','raw')
+            caption={'raw':'原始列','raman':f"拉曼位移 · {layer.get('laser_nm')} nm",'wavenumber':'绝对波数'}
+            self.x_conversion.setText('横坐标变换 · '+caption.get(mode,'未知')+'…')
             self.color.setStyleSheet('background:'+layer['color']+';border:1px solid #adbfcb;border-radius:4px')
             self.sideBox.setCurrentIndex(int(layer.get("side")=="right"))
             self.styleBox.setCurrentIndex(['-','--',':','-.'].index(layer['style']))
@@ -515,6 +525,62 @@ class Layers:
             self.editor.setEnabled(False)
             self.statusBar().showMessage(str(exc))
         finally: self.updating=False
+
+    def set_x_display(self,title,unit,limits):
+        self.cfg.update(x=title,xu=unit,xr=limits)
+        self.axes['x'].setText(title)
+        self.axes['xu'].setText(unit)
+        for field,val in zip(self.ranges['x'],(limits or ',').split(',')):
+            field.setText(val)
+
+    @editing('横坐标变换')
+    def convert_axis(self):
+        i=self.stack.currentRow()
+        if i<0 or not self.finish_meta(): return
+        layer=self.layers[i]
+        row=self.cat.files[layer['id']]
+        meta=json.loads(row['meta'])
+        dialog=QDialog(self)
+        dialog.setWindowTitle('横坐标变换')
+        form=QFormLayout(dialog)
+        modes=['raw','raman','wavenumber']
+        choice=QComboBox()
+        choice.addItems(['原始列','波长 (nm) → 拉曼位移 (cm⁻¹)','波长 (nm) → 绝对波数 (cm⁻¹)'])
+        choice.setCurrentIndex(modes.index(layer.get('x_mode','raw')))
+        laser=QLineEdit(str(layer.get('laser_nm',meta.get('excitation',''))))
+        form.addRow('X 列',QLabel(self.x.currentText()))
+        form.addRow('显示方式',choice)
+        form.addRow('激发波长 (nm)',laser)
+        laser.setEnabled(choice.currentIndex()==1)
+        choice.currentIndexChanged.connect(lambda k:laser.setEnabled(k==1))
+        form.addRow(QLabel('仅变换当前图层。请确保叠加曲线使用相同坐标。'))
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        while dialog.exec():
+            mode=modes[choice.currentIndex()]
+            settings={'x_mode':mode}
+            try:
+                if mode=='raman':
+                    settings['laser_nm']=float(laser.text().strip().lower().removesuffix('nm'))
+                pl.transform_x(read(self.cat.path(row))[1][:,layer['x']],settings)
+            except (ValueError,OSError) as exc:
+                QMessageBox.warning(self,'请检查波长或 X 列',str(exc))
+                continue
+            if mode==layer.get('x_mode','raw') and settings.get('laser_nm')==layer.get('laser_nm'):
+                return
+            if not any(l.get('x_mode','raw')!='raw' for l in self.layers):
+                self.cfg['original_axis']=[self.cfg['x'],self.cfg['xu'],self.cfg['xr']]
+            layer.pop('laser_nm',None)
+            layer.update(settings)
+            active={l.get('x_mode','raw') for l in self.layers}-{ 'raw' }
+            if active:
+                title='Raman shift' if active=={'raman'} else 'Wavenumber'
+                if len(active)>1: title='Raman shift / Wavenumber'
+                self.set_x_display(title,'cm⁻¹','')
+            self.render_layers(i)
+            return
 
     @editing('左右轴')
     def set_side(self,index):

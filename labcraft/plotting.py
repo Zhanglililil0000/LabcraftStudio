@@ -19,9 +19,27 @@ def limits(cfg,k):
         if not lo<hi: raise ValueError('范围需要下限小于上限')
         return lo,hi
 
+def transform_x(x,layer):
+    mode=layer.get('x_mode','raw')
+    if mode=='raw':
+        return x
+    valid=np.isfinite(x)&(x>0)
+    if not valid.any():
+        raise ValueError('波长列需要正数，单位为 nm')
+    wave=np.divide(1e7,x,out=np.full(x.shape,np.nan),where=valid)
+    if mode=='wavenumber':
+        return wave
+    if mode!='raman':
+        raise ValueError('未知横坐标变换')
+    excitation=float(layer['laser_nm'])
+    if not np.isfinite(excitation) or excitation<=0:
+        raise ValueError('请输入正的激发波长 (nm)')
+    return 1e7/excitation-wave
+
+
 def curves(paths,cfg):
     for i,(name,a,layer) in enumerate(paths):
-        xx,yy=a[:,layer['x']],a[:,layer['y']]
+        xx,yy=transform_x(a[:,layer['x']],layer),a[:,layer['y']]
         yy=yy*float(cfg['scale'])+float(cfg['offset'])
         yy=yy*float(layer['scale'])+float(layer['offset'])
         yield name,xx,yy,layer['color'],layer['style'],layer['width'],layer.get('side','left')
