@@ -16,7 +16,11 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-以后双击 `run.bat` 即可启动。脚本优先使用项目中的 `.venv`。下面的练习只用仓库自带的模拟光谱，无需安装 Igor Pro。
+以后双击 `run.bat` 即可启动。脚本按顺序检查 `LABCRAFT_PYTHON` 指定的解释器、项目中的 `.venv` 和 `venv`、已激活的环境、系统 Python 和自动发现的 Conda 环境。只有能导入全部四项依赖的解释器才会被选用。自动发现 Conda 环境时，优先检查名称包含 `labcraft` 或 `py313` 的环境。
+
+在 PowerShell 中可用 `$env:LABCRAFT_PYTHON = (Get-Command python.exe).Source` 指定当前解释器。设置 `$env:LABCRAFT_DRY_RUN = '1'` 后运行 `.\run.bat` 可只查看选中的路径。用 `Remove-Item Env:LABCRAFT_DRY_RUN` 恢复正常启动。自动化运行时可设置 `LABCRAFT_NO_PAUSE=1` 跳过出错后的按键等待。
+
+下面的练习只用仓库自带的模拟光谱，无需安装 Igor Pro。
 
 ## 从一份光谱开始
 

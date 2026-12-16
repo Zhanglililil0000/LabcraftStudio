@@ -2,9 +2,14 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+import sysconfig
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+import venv
 
 import numpy as np
 from matplotlib.axes import Axes
@@ -23,6 +28,78 @@ from labcraft.recycle import records
 from labcraft.snr import SNRDialog
 from labcraft.spectra import Bus, Thumb, read
 from labcraft.window import Window
+
+
+def check_launcher(root):
+    project = root/"Studio (x86)!"
+    project.mkdir()
+    shutil.copyfile(Path(__file__).resolve().parents[1]/"run.bat",project/"run.bat")
+    env = os.environ.copy()
+    for key in ("LABCRAFT_PYTHON","CONDA_PREFIX","VIRTUAL_ENV","PYTHONHOME","PYTHONPATH"):
+        env.pop(key,None)
+    env.update(USERPROFILE=str(root),LOCALAPPDATA=str(root),ProgramData=str(root),
+               PATH=r"C:\Program Files (x86)\Test",PYTHONNOUSERSITE="1",PYTHONIOENCODING="utf-8",
+               LABCRAFT_DRY_RUN="1",LABCRAFT_NO_PAUSE="1")
+
+    def launch(*args,**options):
+        result = subprocess.run([env["COMSPEC"],"/d","/c","call",str(project/"run.bat"),*args],
+                                cwd=root,env={**env,**options},capture_output=True,
+                                encoding="utf-8",timeout=45)
+        assert not result.stderr, result.stderr
+        return result.returncode,result.stdout.strip()
+
+    def selected(expected,**options):
+        code,output = launch(**options)
+        assert code == 0 and Path(output) == expected, (code,output)
+
+    code,output = launch()
+    assert code != 0 and "main.py" in output
+    (project/"main.py").write_text(
+        "import json, os, sys\n"
+        "print(json.dumps([os.getcwd(), sys.argv[1:], os.environ['PATH'].split(os.pathsep)]))\n"
+        "sys.exit(17)\n",encoding="utf-8")
+
+    # A real interpreter without packages must not pass the import probe.
+    local = project/".venv"
+    venv.EnvBuilder(with_pip=False).create(local)
+    local_python = local/"Scripts"/"python.exe"
+    code,output = launch(PATH="")
+    assert code != 0 and "未找到" in output and "LABCRAFT_PYTHON" in output
+    assert all(pkg in output for pkg in ("PySide6","pyqtgraph","numpy","matplotlib"))
+
+    python = Path(sys.executable)
+    prefix = python.parent
+    registry = root/".conda"/"environments.txt"
+    registry.parent.mkdir()
+    registry.write_text(str(prefix)+"\n",encoding="utf-8")
+    selected(python)
+    code,output = launch("two words","(test)!",LABCRAFT_DRY_RUN="0")
+    assert code == 17, (code,output)
+    cwd,args,path = json.loads(output)
+    assert Path(cwd) == project and args == ["two words","(test)!"]
+    if (prefix/"conda-meta").is_dir() or (prefix/"Library"/"bin").is_dir():
+        assert list(map(Path,path[:3])) == [prefix/"Library"/"bin",prefix/"Scripts",prefix]
+    assert path[-1] == env["PATH"]
+
+    # Exercise Conda discovery without a registry or an actual Conda installation.
+    registry.unlink()
+    conda = root/"miniconda3"/"condabin"/"conda.bat"
+    conda.parent.mkdir(parents=True)
+    conda.write_text('@echo off\nif "%1 %2"=="info --envs" echo base   *   %TEST_PREFIX%\n',
+                     encoding="ascii")
+    selected(python,TEST_PREFIX=str(prefix))
+
+    # Reuse the test interpreter's installed wheels without installing or downloading anything.
+    (local/"Lib"/"site-packages"/"deps.pth").write_text(sysconfig.get_path("purelib")+"\n",encoding="utf-8")
+    selected(local_python,CONDA_PREFIX=str(prefix))
+    selected(python,LABCRAFT_PYTHON=str(python))
+    selected(local_python,LABCRAFT_PYTHON=str(root/"missing.exe"))
+
+
+if os.name == "nt":
+    with TemporaryDirectory() as tmp:
+        check_launcher(Path(tmp).resolve())
+
 
 app = QApplication.instance() or QApplication([])
 raises = np.testing.assert_raises
