@@ -1,4 +1,4 @@
-import json
+import math
 import os
 import re
 import tempfile
@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
                                 QLineEdit, QPushButton, QMessageBox, QFormLayout, QSpinBox,
                                 QDoubleSpinBox, QFrame, QWidget, QCheckBox)
+from .catalog import parse_meta
 from .spectra import decode_table, parse
 
 
@@ -151,6 +152,15 @@ class Document:
         return new
 
     def changed(self,col,indices,means):
+        if len(indices)!=len(means):
+            raise ValueError('异常点索引与替换值数量不一致')
+        previous=-1
+        for i in indices:
+            if not isinstance(i,(int,np.integer)) or not previous<i<len(self.rows):
+                raise ValueError('异常点索引必须在数据范围内且严格递增')
+            previous=i
+        if not all(math.isfinite(value) for value in means):
+            raise ValueError('异常点替换值必须为有限数值')
         chunks=[]
         cursor=0
         for i,value in zip(indices,means):
@@ -428,7 +438,7 @@ class Processing:
                 check(dest,data)
                 if len(self.bin_items)>=self.bin_limit: raise ValueError('回收站已满，请先调整上限')
                 self.rescan(self.cat.manage([dest]),force=True)
-            meta=json.loads(self.cat.files[key]['meta'])
+            meta=parse_meta(self.cat.files[key]['meta'])
             self.rescan(force=True)
             self.cat.update([self.cat.files[dest.relative_to(self.cat.root).as_posix()]],meta)
             self.remember('创建数据备份',inverse=reverse)
@@ -438,6 +448,7 @@ class Processing:
     def edit_header(self,key):
         from PySide6.QtWidgets import QTableWidget,QTableWidgetItem,QDialogButtonBox
         if not self.finish_meta(): return
+        dialog=None
         try:
             path=self.source_path(key)
             doc=Document(path.read_bytes())
@@ -481,6 +492,8 @@ class Processing:
                 self.statusBar().showMessage('表头已更新，可按 Ctrl+Z 撤回',5000)
                 return
         except Exception as exc: self.warn(exc)
+        finally:
+            if dialog is not None: dialog.deleteLater()
 
     def clean_data(self,key):
         if not self.finish_meta(): return

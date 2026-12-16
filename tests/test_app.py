@@ -42,12 +42,11 @@ def check_fixed(widget,view):
 app=QApplication([])
 original={p:p.read_bytes() for p in Path('samples').iterdir()}
 from PySide6.QtCore import QSettings
-prefs=tempfile.TemporaryDirectory(dir='.')
-QSettings.setPath(QSettings.IniFormat,QSettings.UserScope,str(Path(prefs.name).resolve()))
-w=Window()
-w.setAttribute(Qt.WA_DontShowOnScreen)
-w.show()
-with tempfile.TemporaryDirectory(dir=".") as d:
+with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(dir=".") as d:
+    QSettings.setPath(QSettings.IniFormat,QSettings.UserScope,str(Path(prefs).resolve()))
+    w=Window()
+    w.setAttribute(Qt.WA_DontShowOnScreen)
+    w.show()
     import shutil
     root=Path(d).resolve()/'SFG'
     shutil.copytree('samples',root/'ACN'/'2026-12-14')

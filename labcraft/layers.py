@@ -1,5 +1,5 @@
 from .history import editing
-import json
+from .catalog import parse_meta
 import math
 from pathlib import Path
 from PySide6.QtWidgets import *
@@ -556,7 +556,7 @@ class Layers:
         if not self.cat or layer['id'] not in self.cat.files:
             return self.warn('找不到图层对应的光谱，请刷新项目')
         row=self.cat.files[layer['id']]
-        meta=json.loads(row['meta'])
+        meta=parse_meta(row['meta'])
         dialog=QDialog(self)
         dialog.setWindowTitle('横坐标变换')
         form=QFormLayout(dialog)

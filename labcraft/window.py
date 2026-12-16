@@ -1,6 +1,5 @@
 """Labcraft Studio application entry point and project workspace."""
 import sys
-import json
 from pathlib import Path
 
 
@@ -23,7 +22,7 @@ from . import plotting as pl
 from .browser import BIN, Browsing
 from .layers import Layers
 from .history import editing, History
-from .catalog import Catalog
+from .catalog import Catalog, parse_meta
 from .canvas import PlotCanvas
 from .recipes import Recipes
 from .metadata import ExperimentInfo
@@ -736,7 +735,8 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         count=0
         for key,item in self.items.items():
             if terms and key not in self.search_cache:
-                self.search_cache[key]=(key+' '+' '.join(json.loads(self.cat.files[key]['meta']).values())).casefold()
+                meta=parse_meta(self.cat.files[key]['meta'])
+                self.search_cache[key]=(key+' '+' '.join(map(str,meta.values()))).casefold()
             text=self.search_cache.get(key,'')
             match=all(t in text for t in terms)
             item.setHidden(not match)

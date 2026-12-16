@@ -100,13 +100,18 @@ class Recipes:
         self.fit()
 
     def recipe_content(self,recipe):
+        if not isinstance(recipe,dict) or not isinstance(recipe.get('cfg'),dict):
+            raise ValueError('绘图方案格式无效')
+        layers=recipe.get('layers',[])
+        if not isinstance(layers,list) or any(not isinstance(layer,dict) or 'id' not in layer for layer in layers):
+            raise ValueError('绘图方案图层格式无效')
         mapping=self.cat.recipe_paths(recipe.get('links'))
         cfg={**pl.defaults,**recipe['cfg']}
         cfg.pop('norm',None)
         cfg.pop('step',None)
         cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(cfg['mode'],cfg['mode'])
         cfg.setdefault('guides',[])
-        layers=recipe.get('layers',[])
+        layers=[layer.copy() for layer in layers]
         if 'layers' not in recipe:
             for i,key in enumerate(recipe['ids']):
                 layer=self.new_layer(key,i)
@@ -155,6 +160,7 @@ class Recipes:
             return False
 
     def save(self,checked=False,*,named=False):
+        if not self.cat: return
         rows=self.layers
         if not rows and not self.current_recipe and not self.plot_changed():
             self.statusBar().showMessage('请先选择要保存的光谱',4000)
@@ -193,8 +199,10 @@ class Recipes:
         if path:
             try:
                 recipe=json.loads(Path(path).read_text(encoding='utf8'))
+                if not isinstance(recipe,dict): raise ValueError('绘图方案格式无效')
                 if recipe.get('project')!=self.cat.uid: return self.warn('请先打开对应项目')
-                if len(recipe.get('layers',recipe.get('ids',[])))>self.max_layers:
+                layers=recipe.get('layers',recipe.get('ids',[]))
+                if isinstance(layers,list) and len(layers)>self.max_layers:
                     return self.warn(f'方案超过 {self.max_layers} 层，请先在“编辑 → 首选项”调高上限。')
                 self.cfg,self.layers=self.recipe_content(recipe)
                 self.guides.reload()

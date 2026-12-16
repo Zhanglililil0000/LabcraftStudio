@@ -1,5 +1,4 @@
 """Interactive spectrum rendering and linked axes for the main window."""
-import json
 from pathlib import Path
 from html import escape
 
@@ -9,6 +8,7 @@ from PySide6.QtWidgets import QGraphicsLineItem
 import pyqtgraph as pg
 
 from . import plotting as pl
+from .catalog import parse_meta
 from .legend import POSITIONS, format_label, legend_position
 from .layers import FixedView, frame_plot
 from .spectra import read
@@ -35,7 +35,7 @@ class PlotCanvas:
         for index,layer in enumerate(self.layers):
             if not layer['visible'] or layer['id'] not in self.cat.files: continue
             r=self.cat.files[layer['id']]
-            m=json.loads(r['meta'])
+            m=parse_meta(r['meta'])
             labels,array=read(self.cat.path(r))
             try:
                 pl.check_columns(layer,array.shape[1])
@@ -63,7 +63,8 @@ class PlotCanvas:
                 pol=column if column in ('HV','VH','HH','VV') else m.get('pol')
             else:
                 pol=column if m['kind']=='SFG' and len(column)==3 and set(column)<=set('SP') else m.get('pol')
-            label=' · '.join(filter(None,[m.get('sample'),pol,m.get('concentration'),r['id'] if names[r['name']]>1 else r['name']]))
+            parts=[m.get('sample'),pol,m.get('concentration'),r['id'] if names[r['name']]>1 else r['name']]
+            label=' · '.join(str(value) for value in parts if value)
             values=dict(m,pol=pol,file=r['name'],layer=layer.get('name') or Path(r['name']).stem,
                         folder=Path(r['id']).parent.name or self.cat.root.name,path=r['id'],
                         column=labels[layer['y']],side='[R]' if layer.get('side')=='right' else '[L]')
@@ -201,11 +202,14 @@ class PlotCanvas:
                     header=cfg.get('legend_header','').strip()
                     if cfg.get('legend_show',True) and (header or any(r[0] for r in ([data[i]] if separate else data))):
                         plot.addLegend(offset=POSITIONS[legend_position(cfg)],labelTextColor='#20384c',labelTextSize=legend_size)
-                        if header and not reuse:
+                        if header:
                             legend=plot.legend
-                            legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left',size=legend_size)
-                            legend.layout.addItem(pg.LabelItem(''),0,0)
-                            legend.layout.addItem(legend.heading,0,1)
+                            # clear() may leave the custom title row in the reused layout.
+                            if not legend.layout.count():
+                                legend.layout.addItem(pg.LabelItem(''),0,0)
+                            if legend.layout.columnCount()<2 or legend.layout.itemAt(0,1) is None:
+                                legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left',size=legend_size)
+                                legend.layout.addItem(legend.heading,0,1)
                             legend.updateSize()
                     if vertical:
                         plot.setXRange(*shared,padding=0)

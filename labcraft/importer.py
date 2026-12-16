@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from .catalog import EXT, is_junction
+from .catalog import EXT, INVALID_NAME_CHARS, is_junction, is_reserved
 
 NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?',re.ASCII)
 
@@ -28,7 +28,10 @@ def convert(source, output, header):
         text=raw.decode('utf-16')
     else:
         try: text=raw.decode('utf-8-sig')
-        except UnicodeDecodeError: text=raw.decode('gb18030')
+        except UnicodeDecodeError:
+            try: text=raw.decode('gb18030')
+            except UnicodeDecodeError as exc:
+                raise ValueError('无法识别文件编码，请确认是否为文本光谱文件') from exc
     if '\x00' in text: raise ValueError('不支持二进制数据')
     writer=csv.writer(output)
     labels=[]
@@ -67,6 +70,8 @@ def convert(source, output, header):
 
 
 def import_one(source, folder, root, header=False):
+    stem=INVALID_NAME_CHARS.sub('',source.stem).rstrip(' .') or 'spectrum'
+    if is_reserved(stem): stem='_'+stem
     folder=folder.resolve()
     if not folder.is_relative_to(root.resolve()):
         raise ValueError('目标必须位于项目内')
@@ -79,7 +84,7 @@ def import_one(source, folder, root, header=False):
         index=1
         while True:
             suffix='' if index==1 else f'_{index}'
-            target=folder/(source.stem+suffix+'.csv')
+            target=folder/(stem+suffix+'.csv')
             try:
                 if os.name=='nt':
                     temp.rename(target)  # Windows refuses existing destinations

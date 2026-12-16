@@ -8,6 +8,15 @@ from datetime import datetime
 from pathlib import Path
 
 EXT = {'.txt', '.csv', '.dat', '.tsv', '.asc'}
+INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def parse_meta(raw):
+    try:
+        meta=json.loads(raw)
+    except (TypeError,ValueError,RecursionError):
+        return {}
+    return meta if isinstance(meta,dict) else {}
 
 
 def is_junction(path):
@@ -36,7 +45,7 @@ def is_reserved(name):
 
 def valid_name(name):
     return bool(name and name not in ('.','..') and not name.endswith(('.', ' '))
-                and not re.search(r'[<>:"/\\|?*\x00-\x1f]',name) and not is_reserved(name))
+                and not INVALID_NAME_CHARS.search(name) and not is_reserved(name))
 
 
 def recipe_stem(name):
@@ -208,7 +217,7 @@ class Catalog:
         pending=[]
         with self.db:
             for row in rows:
-                meta = json.loads(row['meta'])
+                meta = parse_meta(row['meta'])
                 meta.update(changes)
                 value = json.dumps(meta,ensure_ascii=False)
                 pending.append((row,value))
@@ -378,11 +387,14 @@ class Catalog:
             with self.db:
                 self.db.execute('begin immediate')
                 linked=self.db.execute("select 1 from sqlite_master where type='table' and name='links'").fetchone()
-                for old,new in changes.items():
-                    self.db.execute('update notes set path=? where path=?',
-                                    (os.path.normcase(new),os.path.normcase(old)))
-                    if linked:
-                        self.db.execute('update links set path=? where path=?',(new,old))
+                try:
+                    for old,new in changes.items():
+                        self.db.execute('update notes set path=? where path=?',
+                                        (os.path.normcase(new),os.path.normcase(old)))
+                        if linked:
+                            self.db.execute('update links set path=? where path=?',(new,old))
+                except sqlite3.IntegrityError as exc:
+                    raise ValueError('目标路径在项目数据库中已有残留记录，未移动') from exc
                 if trash:
                     self.db.execute('create table if not exists trash(token text, paths text)')
                     self.db.execute('insert into trash values(?,?)',(trash,json.dumps(paths)))

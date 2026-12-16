@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 from matplotlib.axes import Axes
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from labcraft import catalog, plotting
 from labcraft.catalog import Catalog
 from labcraft.fit_export import ExportDialog
@@ -17,6 +17,8 @@ from labcraft.fit_models import MODEL, check, derived, fingerprint, response
 from labcraft.fit_panel import ParameterDialog
 from labcraft.global_fit import parse_global
 from labcraft.history import History
+from labcraft.importer import import_one
+from labcraft.processing import Document
 from labcraft.recycle import records
 from labcraft.snr import SNRDialog
 from labcraft.spectra import Bus, Thumb, read
@@ -54,6 +56,57 @@ with patch.object(os.path,"isreserved",None,create=True), patch.object(os,"name"
     for name in ["con.txt","prn","NUL .csv","aux","COM9","lpt¹.x","COM²","LPT³"]:
         assert catalog.is_reserved(name)
     assert not catalog.is_reserved("COM10")
+
+for invalid in ("{","[]","null","42",None,b"\xff"):
+    assert catalog.parse_meta(invalid) == {}
+assert catalog.parse_meta('{"sample":"A"}') == {"sample":"A"}
+
+doc = Document(b"x,y\r\n1,4\r\n2,5\r\n3,6\r\n")
+for indices,means in [([0],[]),([1,0],[2,3]),([1,1],[2,3]),([-1],[0]),([3],[0]),
+                      ([0],[np.nan]),([1],[np.inf]),([2],[-np.inf])]:
+    with raises(ValueError):
+        doc.changed(1,indices,means)
+assert doc.changed(1,np.array([0,2]),[7,8]) == b"x,y\r\n1,7.0\r\n2,5\r\n3,8.0\r\n"
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    # Simulate names that Windows cannot create as ordinary source files.
+    for stem,expected in [("CON","_CON.csv"),("sample ","sample.csv"),("sample.","sample_2.csv"),
+                          ("a?b*","ab.csv"),("...","spectrum.csv")]:
+        source = SimpleNamespace(stem=stem,read_bytes=lambda:b"1,2\n")
+        target = import_one(source,root,root)
+        assert target.name == expected and catalog.valid_name(target.name)
+        assert target.read_text() == "1,2\n"
+    source = SimpleNamespace(stem="broken",read_bytes=lambda:b"\xff")
+    before = set(root.iterdir())
+    with np.testing.assert_raises_regex(ValueError,"无法识别文件编码，请确认是否为文本光谱文件"):
+        import_one(source,root,root)
+    assert set(root.iterdir()) == before
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    original = root/"source.csv"
+    original.write_bytes(b"1,2\n")
+    cat = Catalog(root,{"name":"conflicts"})
+    try:
+        row = cat.files[original.name]
+        row["meta"] = "{"
+        cat.update([row],{"sample":"preserved"})
+        assert catalog.parse_meta(row["meta"]) == {"sample":"preserved"}
+        cat.identities([original.name,"linked.csv"])
+        with cat.db:
+            cat.db.execute("insert into notes values(?,?)",("noted.csv","{}"))
+        for target in ("noted.csv","linked.csv"):
+            changes = {original.name:target}
+            with np.testing.assert_raises_regex(ValueError,"目标路径在项目数据库中已有残留记录，未移动"):
+                cat.relocate(changes,changes)
+            assert not cat.db.in_transaction
+            assert original.read_bytes() == b"1,2\n" and not (root/target).exists()
+            assert dict(cat.db.execute("select path,meta from notes")) == {
+                original.name:row["meta"],"noted.csv":"{}"}
+            assert set(dict(cat.db.execute("select path,uid from links"))) == {original.name,"linked.csv"}
+    finally:
+        cat.db.close()
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
@@ -160,7 +213,35 @@ with TemporaryDirectory() as tmp:
     source.write_bytes(b"x,y,z\n3000,7,8\n3001,5,6\n")
     w = Window()
     try:
+        w.cfg["title"] = "unsaved"
+        assert w.plot_changed() and w.save() is None
         assert w.open(root,{"name":"layer recovery"})
+        for malformed in (None,[],{},{"cfg":[]},{"cfg":None}):
+            with np.testing.assert_raises_regex(ValueError,"绘图方案格式无效"):
+                w.recipe_content(malformed)
+        for malformed in (None,{},[1],[{}]):
+            with np.testing.assert_raises_regex(ValueError,"绘图方案图层格式无效"):
+                w.recipe_content(dict(cfg={},layers=malformed))
+        uid = w.cat.identities([source.name])[source.name]
+        old = dict(cfg={},links={"previous.csv":uid},layers=[{"id":"previous.csv"}])
+        _,mapped = w.recipe_content(old)
+        assert mapped == [{"id":source.name}] and old["layers"] == [{"id":"previous.csv"}]
+
+        with patch.object(QDialog,"exec",return_value=0), patch.object(QDialog,"deleteLater") as cleanup:
+            assert w.recipe_destination(None) is None
+            w.edit_header(source.name)
+            assert cleanup.call_count == 2
+
+        with w.cat.db:
+            w.cat.db.execute("insert into notes values(?,?)",(source.name,"{"))
+        w.rescan(force=True)
+        w.tree.setCurrentItem(w.items[source.name])
+        w.inspect()
+        assert w.fields["sample"][1].text() == ""
+        w.search.setText("sample.csv")
+        assert not w.items[source.name].isHidden()
+        w.search.clear()
+
         dialog = ExportDialog(w.fits,record,data[:,0],None,source)
         dialog.filename.setText(" out.csv ")
         with patch.object(QMessageBox,"warning",side_effect=AssertionError):
@@ -201,6 +282,24 @@ with TemporaryDirectory() as tmp:
             w.edit_layer(0)
             set_text.assert_not_called()
         assert not w.x.isEnabled() and not w.y.isEnabled()
+
+        w.layers[0].update(y=1,residual=True,name="fit")
+        w.layers.append(w.new_layer(source.name,1))
+        w.cfg["legend_header"] = "Comparison"
+        w.render_layers(0)
+        main,strip = w.plots[0],w.residual_plots[0]
+        legend = main.legend
+        for step,side in enumerate([1,0,1,0]):
+            if step == 2:
+                # Also exercise a layout where the title has already been removed.
+                legend.layout.removeItem(legend.heading)
+                legend.scene().removeItem(legend.heading)
+            w.sideBox.setCurrentIndex(side)
+            app.processEvents()
+            assert w.plots[0] is main and w.residual_plots[0] is strip
+            assert main.legend is legend and len(legend.items) == 2
+            assert legend.layout.count() == 6 and legend.layout.itemAt(0,1) is legend.heading
+            assert legend.heading.text == "Comparison" and legend.heading.isVisible()
     finally:
         with patch.object(w,"confirm_plot_exit",return_value=True):
             w.close()
