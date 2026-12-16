@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QGraphicsLineItem
 import pyqtgraph as pg
 
 from . import plotting as pl
-from .legend import POSITIONS, format_label
+from .legend import POSITIONS, format_label, legend_position
 from .layers import FixedView, frame_plot
 from .spectra import read
 
@@ -37,6 +37,12 @@ class PlotCanvas:
             r=self.cat.files[layer['id']]
             m=json.loads(r['meta'])
             labels,array=read(self.cat.path(r))
+            try:
+                pl.check_columns(layer,array.shape[1])
+            except ValueError as exc:
+                if visible is None: raise
+                self.statusBar().showMessage(f"已跳过 {layer['id']} · {exc}")
+                continue
             if 'fit' in layer:
                 from .fit_models import derived
                 try:
@@ -112,10 +118,12 @@ class PlotCanvas:
         old_main=self.plots[0] if reuse else None
         old_strips=self.residual_plots if reuse else []
         for signal,slot in getattr(self,'range_followers',()):
-            signal.disconnect(slot)
+            try: signal.disconnect(slot)
+            except (RuntimeError,TypeError): pass
         self.range_followers=[]
         for plot,view in self.right_views.items():
-            plot.vb.sigResized.disconnect(self.align_right)
+            try: plot.vb.sigResized.disconnect(self.align_right)
+            except (RuntimeError,TypeError): pass
             plot.getAxis('right').unlinkFromView()
             view.clear()
             self.graph.scene().removeItem(view)
@@ -142,6 +150,7 @@ class PlotCanvas:
         self.chart_title.setVisible(bool(title and self.compared()))
         if self.mode.value(): self.statusBar().showMessage(f'显示 {len(self.compared())} / {len(self.layers)} 个图层')
         if not self.compared():
+            if reuse: self.graph.clear()
             self.graph.addLabel(('所有图层已隐藏或缺失' if self.layers else '将左侧光谱拖到这里，或双击文件') if self.cat else '文件  →  新建项目或打开项目',color='#617990',size='14pt')
             return
         cfg=self.cfg
@@ -149,11 +158,11 @@ class PlotCanvas:
             visible=[]
             data=self.data(visible)
             self.residual_rows,groups,limit=pl.residual_layout(data,cfg)
-            if reuse and len(groups)!=len(old_strips):
+            if reuse and (not data or len(groups)!=len(old_strips)):
                 reuse=False
                 self.graph.clear()
             if not data:
-                self.graph.addLabel("原始数据已变化，请核对拟合记录")
+                self.graph.addLabel("原始数据已变化，请核对光谱列及拟合记录")
                 return
             sides={row[-1] for row in data}
             vertical=cfg['mode']=='上下并排'
@@ -191,7 +200,7 @@ class PlotCanvas:
                     plot.showAxis('right',dual or plot.right_only)
                     header=cfg.get('legend_header','').strip()
                     if cfg.get('legend_show',True) and (header or any(r[0] for r in ([data[i]] if separate else data))):
-                        plot.addLegend(offset=POSITIONS[cfg.get('legend_position','upper left')],labelTextColor='#20384c',labelTextSize=legend_size)
+                        plot.addLegend(offset=POSITIONS[legend_position(cfg)],labelTextColor='#20384c',labelTextSize=legend_size)
                         if header and not reuse:
                             legend=plot.legend
                             legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left',size=legend_size)
@@ -225,7 +234,9 @@ class PlotCanvas:
                         self.align_right()
                         if not pl.limits(cfg,'x'):
                             import numpy as np
-                            plot.setXRange(min(np.nanmin(r[1]) for r in data),max(np.nanmax(r[1]) for r in data))
+                            xs=[r[1][np.isfinite(r[1])] for r in data]
+                            spans=[(x.min(),x.max()) for x in xs if x.size]
+                            if spans: plot.setXRange(min(lo for lo,_ in spans),max(hi for _,hi in spans))
                         self.follow_x(plot.vb,view)
                     for axis in ([] if horizontal else sides if dual else [side]):
                         k='y2' if axis=='right' else 'y'

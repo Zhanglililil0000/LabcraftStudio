@@ -95,8 +95,9 @@ class ExperimentInfo:
         return False
 
     def selected(self):
+        if not self.cat: return []
         return [self.cat.files[k] for item in self.tree.selectedItems()
-                if (k:=item.data(0,Qt.UserRole)) in self.items]
+                if (k:=item.data(0,Qt.UserRole)) in self.items and k in self.cat.files]
 
     def inspect(self):
         if not self.finish_meta(): return

@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from .catalog import EXT
+from .catalog import EXT, is_junction
 
 NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?',re.ASCII)
 
@@ -13,7 +13,7 @@ def sources(paths):
     for source in paths:
         if source.is_dir():
             for base, dirs, files in os.walk(source):
-                dirs[:] = [d for d in dirs if not os.path.isjunction(Path(base)/d)]
+                dirs[:] = [d for d in dirs if not is_junction(Path(base)/d)]
                 for name in sorted(files):
                     file = Path(base)/name
                     if file.suffix.lower() in EXT and not file.is_symlink():

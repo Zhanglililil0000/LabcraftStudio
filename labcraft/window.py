@@ -344,10 +344,13 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         form.addRow(buttons)
-        while dlg.exec():
-            data={k:(b.toPlainText() if k=='description' else b.text()).strip() for k,b in fields.items()}
-            if data['name']: return data
-            self.warn('请填写项目名称')
+        try:
+            while dlg.exec():
+                data={k:(b.toPlainText() if k=='description' else b.text()).strip() for k,b in fields.items()}
+                if data['name']: return data
+                self.warn('请填写项目名称')
+        finally:
+            dlg.deleteLater()
 
     def project_info(self):
         if not self.cat: return self.new_project()
@@ -385,6 +388,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         cat.on_move=self.record_move
         cat.watcher=self.watcher
         self.current_recipe=None
+        self.recipe_stamp=None
         self.layers.clear()
         self.cfg=pl.defaults.copy()
         self.guides.reload()
@@ -409,6 +413,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         return path.parent if item.data(0,Qt.UserRole) or item.data(0,Qt.UserRole+1) else path
 
     def new_folder(self,checked=False,parent=None):
+        if not self.finish_meta(): return
         if not self.cat: return self.warn('请先打开项目')
         parent=parent or self.folder_for(self.tree.currentItem())
         name,ok=QInputDialog.getText(self,'新建文件夹',f'在 {parent.name} 下创建')
@@ -418,6 +423,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.search.clear()
         self.rescan()
         self.remember('新建文件夹',inverse=lambda:(path.rmdir(),self.rescan()))
+        if path not in self.nodes: return
         self.tree.setCurrentItem(self.nodes[path])
         self.tree.scrollToItem(self.nodes[path])
 
@@ -432,9 +438,10 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 if plans:
                     self.search.clear()
                     self.show_recipes(True)
-                    item=self.recipe_items[self.cat.root/next(iter(plans.values()))]
-                    self.tree.setCurrentItem(item)
-                    self.tree.scrollToItem(item)
+                    item=self.recipe_items.get(self.cat.root/next(iter(plans.values())))
+                    if item:
+                        self.tree.setCurrentItem(item)
+                        self.tree.scrollToItem(item)
                 return
             keys=[p.relative_to(self.cat.root).as_posix() for p in paths]
             changes=self.cat.move(keys,folder)
@@ -444,10 +451,11 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         if not changes: return
         self.search.clear()
         self.rescan(changes)
-        self.nodes[folder].setExpanded(True)
-        item=self.items[next(iter(changes.values()))]
-        self.tree.setCurrentItem(item,0,QItemSelectionModel.NoUpdate)
-        self.tree.scrollToItem(item)
+        if folder in self.nodes: self.nodes[folder].setExpanded(True)
+        item=self.items.get(next(iter(changes.values())))
+        if item:
+            self.tree.setCurrentItem(item,0,QItemSelectionModel.NoUpdate)
+            self.tree.scrollToItem(item)
         self.statusBar().showMessage(f'已移动 {len(changes)} 个文件至 {folder.name}',5000)
 
     def rescan(self,changes=None,force=False):
@@ -545,31 +553,34 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         item=self.tree.itemAt(pos)
         if not item: return
         menu=QMenu(self)
-        self.preview_actions(menu,item)
-        if item.data(0,BIN):
-            if not menu.isEmpty(): menu.exec(self.tree.viewport().mapToGlobal(pos))
-            return
-        if item.data(0,Qt.UserRole+1):
-            menu.addAction('打开绘图方案',lambda:self.activate_node(item))
-            scheme=Path(item.toolTip(0))
-            targets=menu.addMenu('移动到文件夹')
-            for folder in self.recipe_folders():
-                if folder!=scheme.parent:
-                    targets.addAction(folder.relative_to(self.cat.root).as_posix(),
-                                      lambda checked=False,dest=folder:self.move_files([scheme],dest))
-            targets.setEnabled(not targets.isEmpty())
-            menu.addAction('重命名绘图方案  F2',lambda:self.rename_scheme(item))
-            menu.addAction('移至项目回收站  Delete',lambda:self.delete_items(recipe=scheme))
+        try:
+            self.preview_actions(menu,item)
+            if item.data(0,BIN):
+                if not menu.isEmpty(): menu.exec(self.tree.viewport().mapToGlobal(pos))
+                return
+            if item.data(0,Qt.UserRole+1):
+                menu.addAction('打开绘图方案',lambda:self.activate_node(item))
+                scheme=Path(item.toolTip(0))
+                targets=menu.addMenu('移动到文件夹')
+                for folder in self.recipe_folders():
+                    if folder!=scheme.parent:
+                        targets.addAction(folder.relative_to(self.cat.root).as_posix(),
+                                          lambda checked=False,dest=folder:self.move_files([scheme],dest))
+                targets.setEnabled(not targets.isEmpty())
+                menu.addAction('重命名绘图方案  F2',lambda:self.rename_scheme(item))
+                menu.addAction('移至项目回收站  Delete',lambda:self.delete_items(recipe=scheme))
+                menu.addAction('在资源管理器中打开',self.reveal)
+                menu.exec(self.tree.viewport().mapToGlobal(pos))
+                return
+            menu.addAction('新建文件夹',lambda:self.new_folder(parent=self.folder_for(item)))
             menu.addAction('在资源管理器中打开',self.reveal)
+            menu.addAction('复制完整路径',lambda:QApplication.clipboard().setText(item.toolTip(0)))
+            menu.addAction('重命名  F2',self.rename_item)
+            menu.addAction('移至项目回收站',self.delete_items)
+            if not item.data(0,Qt.UserRole): menu.addAction('展开子目录',lambda:self.tree.expandRecursively(self.tree.indexFromItem(item)))
             menu.exec(self.tree.viewport().mapToGlobal(pos))
-            return
-        menu.addAction('新建文件夹',lambda:self.new_folder(parent=self.folder_for(item)))
-        menu.addAction('在资源管理器中打开',self.reveal)
-        menu.addAction('复制完整路径',lambda:QApplication.clipboard().setText(item.toolTip(0)))
-        menu.addAction('重命名  F2',self.rename_item)
-        menu.addAction('移至项目回收站',self.delete_items)
-        if not item.data(0,Qt.UserRole): menu.addAction('展开子目录',lambda:self.tree.expandRecursively(self.tree.indexFromItem(item)))
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()
 
     def import_files(self):
         if not self.cat: return self.warn('请先打开或新建项目')
@@ -582,7 +593,14 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         if folder: self.import_data([Path(folder)])
 
     def import_data(self,paths):
-        jobs=[(p,d) for p,d in sources(paths) if not p.is_relative_to(self.cat.root/'.trash') and '.trash' not in p.parts]
+        if not self.cat or not self.nodes: return
+        jobs=[]
+        for p,d in sources(paths):
+            try: resolved=p.resolve()
+            except (OSError,RuntimeError): continue
+            if resolved.is_relative_to(self.cat.root/'.trash') or '.trash' in resolved.parts or '.trash' in p.parts:
+                continue
+            jobs.append((p,d))
         if not jobs: return self.warn('没有支持的光谱文件')
         dlg=QDialog(self)
         dlg.setWindowTitle('导入为 CSV')
@@ -603,7 +621,12 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
         form.addRow(buttons)
-        if not dlg.exec(): return
+        try:
+            if not dlg.exec() or dest.currentData() is None: return
+            destination=Path(dest.currentData())
+            include_header=header.isChecked()
+        finally:
+            dlg.deleteLater()
         saved=[]
         errors=[]
         progress=QProgressDialog('正在转换光谱','停止',0,len(jobs),self)
@@ -615,11 +638,12 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 progress.setValue(i)
                 if progress.wasCanceled(): break
                 try:
-                    target=import_one(source,Path(dest.currentData())/subdir,self.cat.root,header.isChecked())
+                    target=import_one(source,destination/subdir,self.cat.root,include_header)
                     saved.append(target.relative_to(self.cat.root).as_posix())
                 except Exception as exc: errors.append(f'{source}  {exc}')
         finally:
             progress.close()
+            progress.deleteLater()
             self.watcher.blockSignals(False)
         self.search.clear()
         self.rescan()
@@ -631,16 +655,20 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 changes=self.cat.manage(list(created))
                 self.rescan(changes,force=True)
             self.remember('导入数据',inverse=undo_import)
-            self.tree.setCurrentItem(self.items[saved[0]])
-            self.restore(saved[:1],True)
-            self.tree.scrollToItem(self.items[saved[0]])
-            self.inspect()
+            if saved[0] in self.items:
+                self.tree.setCurrentItem(self.items[saved[0]])
+                self.restore(saved[:1],True)
+                self.tree.scrollToItem(self.items[saved[0]])
+                self.inspect()
         result=f'已导入 {len(saved)} / {len(jobs)} 个 CSV'
         self.statusBar().showMessage(result)
         if errors:
             msg=QMessageBox(QMessageBox.Warning,'导入结果',result+'，失败 '+str(len(errors))+' 个',parent=self)
             msg.setDetailedText(chr(10).join(errors))
-            msg.exec()
+            try:
+                msg.exec()
+            finally:
+                msg.deleteLater()
 
     def dragEnterEvent(self,e):
         if e.source()!=self.tree and e.mimeData().hasUrls():
@@ -648,9 +676,12 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             e.accept()
 
     def dropEvent(self,e):
-        paths=[Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()]
+        try:
+            paths=[Path(u.toLocalFile()).resolve() for u in e.mimeData().urls() if u.isLocalFile()]
+        except (OSError,RuntimeError) as exc:
+            return self.warn(exc)
         if not paths: return
-        if self.cat and any(p.resolve().is_relative_to(self.cat.root/'.trash') for p in paths):
+        if self.cat and any(p.is_relative_to(self.cat.root/'.trash') for p in paths):
             return self.warn('回收站数据请先还原')
         if self.cat and any(not p.is_relative_to(self.cat.root) for p in paths) and not any(p.name==Catalog.filename or (p/Catalog.filename).is_file() for p in paths):
             e.setDropAction(Qt.CopyAction)

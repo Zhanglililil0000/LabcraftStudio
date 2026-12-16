@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
 )
+from .catalog import valid_name
 from .fit_models import VOIGT, MODEL, OUTPUTS, response
 
 MAX_POINTS = 1000000
@@ -154,7 +155,8 @@ class ExportDialog(QDialog):
             folder=Path(self.folder.text().strip())
             if not folder.is_absolute() or not folder.is_dir():
                 raise ValueError("请选择有效的保存目录")
-            if not name or name in (".","..") or re.search(r'[<>:"/\\|?*\x00-\x1f]',name):
+            stem=name[:-4] if name.lower().endswith(".csv") else name
+            if not valid_name(stem):
                 raise ValueError("请填写有效的文件名")
             path=folder/(name if name.lower().endswith(".csv") else name+".csv")
             if path.is_symlink() or (path.exists() and path.samefile(self.source)):

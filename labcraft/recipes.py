@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from . import plotting as pl
 from .browser import BIN
+from .catalog import recipe_stem
 from .history import editing
 
 
@@ -25,7 +26,8 @@ class Recipes:
                                 key=lambda p:p.name.casefold()))
         for path in self.recipe_items.keys()-set(paths):
             node=self.recipe_items.pop(path)
-            node.parent().removeChild(node)
+            parent=node.parent()
+            if parent: parent.removeChild(node)
         for path in paths:
             if path not in self.recipe_items:
                 node=QTreeWidgetItem(self.nodes[path.parent],[path.stem])
@@ -66,7 +68,10 @@ class Recipes:
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
-        if dialog.exec(): return name.text(),combo.currentData()
+        try:
+            if dialog.exec(): return name.text(),combo.currentData()
+        finally:
+            dialog.deleteLater()
 
     def activate_node(self,item,column=0):
         path=item.data(0,Qt.UserRole+1)
@@ -162,7 +167,7 @@ class Recipes:
             result=self.recipe_destination(path)
             if not result: return
             stem,folder=result
-            stem=stem.strip().removesuffix('.json')
+            stem=recipe_stem(stem)
             if not stem: return self.warn('请输入方案名称')
             path=None
         try:
@@ -195,8 +200,7 @@ class Recipes:
                 self.guides.reload()
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])
-                for k,boxes in self.ranges.items():
-                    for b,v in zip(boxes,(self.cfg[k+'r'] or ',').split(',')): b.setText(v)
+                self.sync_ranges()
                 if self.tree.currentItem() and self.tree.currentItem().data(0,BIN):
                     self.tree.setCurrentItem(self.nodes[self.cat.root])
                 self.mode.setValue(1)
@@ -228,8 +232,9 @@ class Recipes:
             self.current_recipe=new
             self.title()
         node=self.recipe_items.pop(old,None)
-        if node: node.parent().removeChild(node)
+        if node and node.parent(): node.parent().removeChild(node)
         self.show_recipes(True)
         if self.search.text(): self.search.clear()
+        if new not in self.recipe_items: return
         self.tree.setCurrentItem(self.recipe_items[new])
         self.tree.scrollToItem(self.recipe_items[new])

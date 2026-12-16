@@ -1,0 +1,233 @@
+"""Run as a separate Qt process with python -m tests.test_robustness."""
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from matplotlib.axes import Axes
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QApplication, QMessageBox
+from labcraft import catalog, plotting
+from labcraft.catalog import Catalog
+from labcraft.fit_export import ExportDialog
+from labcraft.fit_models import MODEL, check, derived, fingerprint, response
+from labcraft.fit_panel import ParameterDialog
+from labcraft.global_fit import parse_global
+from labcraft.history import History
+from labcraft.recycle import records
+from labcraft.snr import SNRDialog
+from labcraft.spectra import Bus, Thumb, read
+from labcraft.window import Window
+
+app = QApplication.instance() or QApplication([])
+raises = np.testing.assert_raises
+values = [0,0,4,3000,2]
+data = np.array([[3000.,7.],[3001.,5.]])
+record = dict(name="fit",model=MODEL,x=0,y=1,values=values,digest=fingerprint(data,0,1))
+np.testing.assert_allclose(response([3000],values),[2j])
+assert derived(data,record,"残差")[0,1] == 3
+for output,part in [("未知",None),("残差",0),("残差",1)]:
+    with raises(ValueError):
+        derived(data,record,output,part)
+for col in (-1,2):
+    with raises(ValueError):
+        check(data,dict(record,x=col))
+    with raises(ValueError):
+        list(plotting.curves([("bad",data,dict(x=0,y=col))],plotting.defaults))
+with raises(ValueError):
+    plotting.limits(dict(xr="-inf,inf"),"x")
+
+raw = "\ufeffGlobal fit results\nV_score=1.25e-3 V_npnts=2\n\ufeffData Set: y vs x ; Function: sfg_lor\n"
+raw += "\n".join(f"\ufeff{i} K{i}[sfg_lor][y] {v}" for i,v in enumerate(values))
+run = parse_global(raw)
+assert run["raw"] == raw and run["stats"] == {"V_score":.00125,"V_npnts":2}
+with np.testing.assert_raises_regex(ValueError,"第 2 行统计量 V_score 无效"):
+    parse_global(raw.replace("1.25e-3","1e500"))
+
+with patch.object(os.path,"isjunction",None,create=True), patch.object(os,"name","nt"), \
+        patch.object(os,"lstat",return_value=SimpleNamespace(st_reparse_tag=0xA0000003)):
+    assert catalog.entry_is_junction(SimpleNamespace(path="folder"))
+with patch.object(os.path,"isreserved",None,create=True), patch.object(os,"name","nt"):
+    for name in ["con.txt","prn","NUL .csv","aux","COM9","lpt¹.x","COM²","LPT³"]:
+        assert catalog.is_reserved(name)
+    assert not catalog.is_reserved("COM10")
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    path = root/"a.csv"
+    path.write_bytes(b"1,2\n")
+    st = path.stat()
+    assert read(path)[1][0,1] == 2
+    path.write_bytes(b"1,234\n")
+    os.utime(path,ns=(st.st_atime_ns,st.st_mtime_ns))
+    assert read(path)[1][0,1] == 234
+    bad = root/"b.dat"
+    bad.write_bytes(b"1,NaN,3\nNaN,2,3\n")
+    bus = Bus()
+    errors = []
+    bus.ready.connect(lambda g,i,image,error: errors.append(error))
+    Thumb(bus,1,0,bad).run()
+    assert errors == ["没有有效数据点"]
+
+    cat = Catalog(root,{"name":"temporary"})
+    try:
+        assert cat.db.execute("pragma user_version").fetchone() == (1,)
+        assert cat.recipe_paths({"a.csv":"unknown"}) == {"a.csv":"a.csv"}
+        with raises(ValueError):
+            cat.save_fit(path.name,dict(record,values=[np.nan]))
+        assert not cat.db.execute("select 1 from sqlite_master where name='links'").fetchone()
+        assert cat.mkdir(root,"  sample  ") == root/"sample"
+        recipe = cat.write_recipe("first",{})
+        recipe = cat.rename_recipe(recipe,"  ok.JSON  ")
+        assert recipe.name == "ok.json"
+        assert catalog.recipe_stem("a .json") == "a "
+        with raises(ValueError):
+            cat.rename_recipe(recipe,"a .json")
+        with raises(ValueError):
+            cat.write_recipe("a ",{})
+        for name in ("","   ",".","..","a.","a?","a\nb","nested/file","a\\b"):
+            for method,args in [(cat.mkdir,(root,name)),(cat.write_recipe,(name,{})),
+                                (cat.rename_recipe,(recipe,name)),(cat.manage,([path],name))]:
+                with raises(ValueError):
+                    method(*args)
+        group = cat.save_global("original",run,[(path.name,{})])
+        cat.change_fit({"run":group},"changed")
+        assert cat.fit_records(path.name)[0]["name"] == "changed · y"
+        with cat.db:
+            cat.db.execute("update fit_records set payload=json_set(payload,'$.dataset',-1)")
+        assert not cat.fit_records(path.name)
+        with cat.db:
+            cat.db.execute("update fit_records set payload=json_set(payload,'$.dataset',0)")
+            cat.db.execute("delete from global_runs")
+        assert not cat.fit_records(path.name)
+        cat.manage([path,bad],"  test  ")
+        assert (root/"test.csv").exists() and (root/"test.dat").exists()
+        cat.scan()
+        cat.manage([root/"test.dat"])
+        token = "a"*32
+        with cat.db:
+            cat.db.executemany("insert into trash values(?,?)",[(token,"{"),(token,"[]"),
+                (token,json.dumps({"..":f".trash/{token}/.."}))])
+        assert list(records(cat).values()) == ["test.dat"]
+        for info in ("{","[]",None):
+            with cat.db:
+                cat.db.execute("update project set info=?",(info,))
+            with np.testing.assert_raises_regex(ValueError,"项目文件已损坏"):
+                Catalog(root)
+        with cat.db:
+            cat.db.execute("delete from project")
+        with np.testing.assert_raises_regex(ValueError,"项目文件已损坏"):
+            Catalog(root)
+    finally:
+        cat.db.close()
+
+    out = root/"plot.png"
+    curves = [("_sample",data[:,0],data[:,1],"blue","-",1,"left")]
+    curves.append(("",*curves[0][1:]))
+    def fail(fig,stream,**kwargs):
+        assert [t.get_text() for t in fig.axes[0].get_legend().get_texts()] == ["_sample"]
+        stream.write(b"partial")
+        raise OSError("test")
+    with patch.object(plotting.Figure,"savefig",fail), raises(OSError):
+        plotting.render(out,curves,plotting.defaults,1)
+    assert not out.exists()
+    out.write_bytes(b"original")
+    with raises(FileExistsError):
+        plotting.render(out,curves,plotting.defaults,1)
+    assert out.read_bytes() == b"original"
+
+    cfg = dict(plotting.defaults,legend_position="invalid")
+    with patch.object(Axes,"legend",autospec=True,side_effect=Axes.legend) as legend:
+        plotting.render(root/"fallback.png",curves,cfg,1)
+        assert legend.call_args.kwargs["loc"] == "upper left"
+    assert cfg["legend_position"] == "invalid"
+
+    dialog = ExportDialog(None,record,data[:,0],None,root/"test.csv")
+    with patch.object(QMessageBox,"warning") as warn:
+        for name in [".CSV","x.","x .csv"]:
+            dialog.filename.setText(name)
+            dialog.accept()
+        assert warn.call_count == 3
+    dialog.deleteLater()
+
+with TemporaryDirectory() as tmp:
+    QSettings.setPath(QSettings.IniFormat,QSettings.UserScope,tmp)
+    root = Path(tmp).resolve()
+    source = root/"sample.csv"
+    source.write_bytes(b"x,y,z\n3000,7,8\n3001,5,6\n")
+    w = Window()
+    try:
+        assert w.open(root,{"name":"layer recovery"})
+        dialog = ExportDialog(w.fits,record,data[:,0],None,source)
+        dialog.filename.setText(" out.csv ")
+        with patch.object(QMessageBox,"warning",side_effect=AssertionError):
+            dialog.accept()
+        assert dialog.result() and (root/"out.csv").is_file()
+        dialog.deleteLater()
+
+        layer = dict(w.new_layer(source.name,0),y=2)
+        cfg = dict(plotting.defaults,legend_position="invalid",legend_separator=None,
+                   legend_fields=["file","column"])
+        recipe = w.cat.write_recipe("old",dict(project=w.cat.uid,cfg=cfg,layers=[layer]))
+        with patch.object(w,"warn",side_effect=AssertionError):
+            w.load(path=recipe)
+        before = w.cfg.copy()
+        w.legend_panel.sync()
+        assert w.cfg == before and not w.plot_changed()
+        assert w.legend_panel.position.currentIndex() == w.legend_panel.separator.currentIndex() == 0
+        assert w.data()[0][0] == "sample.csv · z"
+
+        source.write_bytes(b"x,y\n3000,7\n3001,5\n")
+        w.edit_layer(0)
+        assert w.editor.isEnabled() and w.x.isEnabled() and w.y.isEnabled()
+        assert (w.x.currentIndex(),w.y.currentIndex()) == (0,-1)
+        assert w.layers[0]["y"] == 2
+        assert "光谱列号超出范围，请重新选择 X、Y 列" in w.statusBar().currentMessage()
+        w.y.setCurrentIndex(1)
+        assert w.layers[0]["y"] == 1
+        np.testing.assert_allclose(w.data()[0][2],data[:,1])
+
+        w.layers[0]["x"] = 2
+        w.edit_layer(0)
+        assert (w.x.currentIndex(),w.y.currentIndex()) == (-1,1)
+        w.x.setCurrentIndex(0)
+        assert w.layers[0]["x"] == 0
+
+        w.layers[0].update(fit=record,output="拟合强度",y=2)
+        with patch.object(w.y,"setItemText") as set_text:
+            w.edit_layer(0)
+            set_text.assert_not_called()
+        assert not w.x.isEnabled() and not w.y.isEnabled()
+    finally:
+        with patch.object(w,"confirm_plot_exit",return_value=True):
+            w.close()
+        app.processEvents()
+
+with patch("labcraft.history.QSettings") as settings:
+    settings.return_value.value.side_effect = [4,-1,0,2000,10001,200000]
+    history = History()
+    history.start_history()
+    assert (history.window_size,history.factor,history.steps) == (5,1.01,1)
+    assert (history.max_layers,history.thumb_limit,history.bin_limit) == (1000,10000,100000)
+
+for noise in ([],None,["x"],[[0,np.nan]]):
+    dialog = SNRDialog(None,"a.csv",["x","y"],data,0,1,dict(baseline=9,noise=noise))
+    assert dialog.baseline.currentIndex() == 0 and len(dialog.regions) == 3
+    assert not dialog.second.isChecked()
+    dialog.deleteLater()
+
+dialog = ParameterDialog(None,["x","y"],data)
+dialog.grid.takeItem(0,1)
+dialog.grid.setRowCount(10)
+dialog.select_model()
+for i,value in enumerate(values):
+    dialog.grid.item(i,1).setText(str(value))
+with patch.object(QMessageBox,"warning") as warn:
+    dialog.grid.takeItem(1,2)
+    dialog.accept()
+    warn.assert_called_once()
+dialog.deleteLater()
+print("PASS robustness")

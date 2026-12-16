@@ -35,12 +35,17 @@ def editing(label):
 class History:
     def start_history(self):
         self.settings=QSettings(QSettings.IniFormat,QSettings.UserScope,'LabcraftStudio','preferences')
-        self.window_size=self.settings.value('clean/window',11,type=int)
-        self.factor=self.settings.value('clean/factor',3.,type=float)
-        self.steps=self.settings.value('history/steps',10,type=int)
-        self.max_layers=self.settings.value('plot/maxLayers',10,type=int)
-        self.thumb_limit=max(1,self.settings.value('browse/initialCount',14,type=int))
-        self.bin_limit=max(1,self.settings.value('files/trashLimit',100,type=int))
+        def setting(key,default,lo,hi):
+            try: value=type(default)(self.settings.value(key,default))
+            except (TypeError,ValueError,OverflowError): return default
+            return max(lo,min(hi,value))
+
+        self.window_size=setting('clean/window',11,3,10001)|1
+        self.factor=setting('clean/factor',3.,1.01,100000.)
+        self.steps=setting('history/steps',10,1,1000)
+        self.max_layers=setting('plot/maxLayers',10,1,1000)
+        self.thumb_limit=setting('browse/initialCount',14,1,10000)
+        self.bin_limit=setting('files/trashLimit',100,1,100000)
         self.history=[]
         self.recording_blocked=False
 
@@ -150,6 +155,7 @@ class History:
                 self.set_recipe(path if path and path.is_file() else None)
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])
+                self.sync_ranges()
                 self.guides.reload()
                 self.render_layers(index)
                 self.restore_view(ranges)
@@ -189,6 +195,7 @@ class History:
             for old,new in paths.items():
                 if self.current_recipe.is_relative_to(root/old):
                     self.current_recipe=None if trash else root/new/self.current_recipe.relative_to(root/old)
+                    if self.current_recipe is None: self.recipe_stamp=None
                     self.title()
                     break
 

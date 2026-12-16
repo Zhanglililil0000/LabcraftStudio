@@ -14,7 +14,7 @@ COEFF = (
 
 
 def global_model(raw):
-    names={m[3].casefold() for line in raw.splitlines() if (m:=DATA.fullmatch(line.strip()))}
+    names={m[3].casefold() for line in raw.splitlines() if (m:=DATA.fullmatch(line.strip().lstrip("\ufeff").strip()))}
     if len(names)>1:
         raise ValueError("当前仅支持各数据集使用同一函数的全局拟合")
     for key in SOURCES:
@@ -31,14 +31,20 @@ def parse_global(raw,model=None):
     stats, datasets, rows = {}, {}, {}
     wave = None
     for n, line in enumerate(raw.strip().splitlines(), 1):
-        line = line.strip().replace("−", "-")
+        line = line.strip().lstrip("\ufeff").strip().replace("−", "-")
         if not line or (n == 1 and line.lower() == "global fit results"):
             continue
         if line.lower().startswith("fit "):
             stats["status"] = line
         elif line.startswith("V_"):
             for k, v in re.findall(rf"(V_\w+)\s*=\s*({NUMBER})", line):
-                stats[k] = float(v) if k == "V_chisq" else int(v)
+                try:
+                    val = int(v)
+                except ValueError:
+                    val = float(v)
+                    if not math.isfinite(val):
+                        raise ValueError(f"第 {n} 行统计量 {k} 无效") from None
+                stats[k] = val
         elif m := re.fullmatch(r"Number of iterations:\s*(\d+)", line, re.I):
             stats["iterations"] = int(m[1])
         elif m := DATA.fullmatch(line):

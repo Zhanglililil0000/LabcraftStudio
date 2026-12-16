@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTreeWidgetItem, QStyle, QMessageBox
 from .browser import BIN
+from .catalog import is_junction
 
 
 def checked(root,relative):
@@ -13,7 +14,7 @@ def checked(root,relative):
     if key.anchor or '..' in key.parts or not key.parts or ':' in relative:
         raise ValueError('无效回收路径')
     path=root/key
-    if path.resolve()!=path or path.is_symlink() or os.path.isjunction(path):
+    if path.resolve()!=path or path.is_symlink() or is_junction(path):
         raise ValueError('不能操作目录链接')
     return path
 
@@ -23,16 +24,24 @@ def records(cat):
     if not cat.db.execute("select 1 from sqlite_master where name='trash'").fetchone(): return {}
     result={}
     for token,raw in cat.db.execute('select token,paths from trash order by rowid'):
-        if not re.fullmatch('[0-9a-f]{32}',token): continue
-        for old,stored in json.loads(raw).items():
+        if not isinstance(token,str) or not re.fullmatch('[0-9a-f]{32}',token): continue
+        try:
+            paths=json.loads(raw)
+        except (ValueError,TypeError):
+            continue
+        if not isinstance(paths,dict): continue
+        for old,stored in paths.items():
             if stored!='.trash/'+token+'/'+old: continue
-            base=checked(cat.root,stored)
-            if not base.exists(): continue
-            for p in sorted(base.rglob('*')) if base.is_dir() else [base]:
-                if not p.is_file() or p.is_symlink(): continue
-                key=p.relative_to(cat.root).as_posix()
-                checked(cat.root,key)
-                result[key]=p.relative_to(cat.root/'.trash'/token).as_posix()
+            try:
+                base=checked(cat.root,stored)
+                if not base.exists(): continue
+                for p in sorted(base.rglob('*')) if base.is_dir() else [base]:
+                    if not p.is_file() or p.is_symlink(): continue
+                    key=p.relative_to(cat.root).as_posix()
+                    checked(cat.root,key)
+                    result[key]=p.relative_to(cat.root/'.trash'/token).as_posix()
+            except (ValueError,OSError,RuntimeError):
+                continue
     return result
 
 
