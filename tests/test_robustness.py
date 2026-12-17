@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import sysconfig
+import site
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -45,7 +45,12 @@ def check_launcher(root):
         result = subprocess.run([env["COMSPEC"],"/d","/c","call",str(project/"run.bat"),*args],
                                 cwd=root,env={**env,**options},capture_output=True,
                                 encoding="utf-8",timeout=45)
-        assert not result.stderr, result.stderr
+        if result.stderr:
+            # Some sandboxed Windows interpreters emit a path warning before running any code.
+            probe=subprocess.run([sys.executable,"-c","pass"],capture_output=True,encoding="utf-8")
+            assert probe.returncode==0 and probe.stderr.startswith("Failed to find real location of ")
+            assert result.stderr==probe.stderr,result.stderr
+            print("Interpreter diagnostic:",result.stderr.strip())
         return result.returncode,result.stdout.strip()
 
     def selected(expected,**options):
@@ -90,7 +95,9 @@ def check_launcher(root):
     selected(python,TEST_PREFIX=str(prefix))
 
     # Reuse the test interpreter's installed wheels without installing or downloading anything.
-    (local/"Lib"/"site-packages"/"deps.pth").write_text(sysconfig.get_path("purelib")+"\n",encoding="utf-8")
+    packages = [p for p in site.getsitepackages() if Path(p).name == "site-packages"]
+    (local/"Lib"/"site-packages"/"deps.pth").write_text(
+        "".join(f"import site; site.addsitedir({p!r})\n" for p in packages), encoding="utf-8")
     selected(local_python,CONDA_PREFIX=str(prefix))
     selected(python,LABCRAFT_PYTHON=str(python))
     selected(local_python,LABCRAFT_PYTHON=str(root/"missing.exe"))
@@ -170,18 +177,19 @@ with TemporaryDirectory() as tmp:
         row["meta"] = "{"
         cat.update([row],{"sample":"preserved"})
         assert catalog.parse_meta(row["meta"]) == {"sample":"preserved"}
-        cat.identities([original.name,"linked.csv"])
-        with cat.db:
-            cat.db.execute("insert into notes values(?,?)",("noted.csv","{}"))
+        with raises(ValueError):
+            cat.identities([original.name,"linked.csv"])
         for target in ("noted.csv","linked.csv"):
+            orphan=(root/target).with_suffix(".labmeta.json")
+            orphan.write_bytes(b"preserve")
             changes = {original.name:target}
-            with np.testing.assert_raises_regex(ValueError,"目标路径在项目数据库中已有残留记录，未移动"):
+            with raises(FileExistsError):
                 cat.relocate(changes,changes)
             assert not cat.db.in_transaction
             assert original.read_bytes() == b"1,2\n" and not (root/target).exists()
-            assert dict(cat.db.execute("select path,meta from notes")) == {
-                original.name:row["meta"],"noted.csv":"{}"}
-            assert set(dict(cat.db.execute("select path,uid from links"))) == {original.name,"linked.csv"}
+            assert orphan.read_bytes()==b"preserve"
+            assert dict(cat.db.execute("select path,meta from notes")) == {original.name:row["meta"]}
+            assert set(dict(cat.db.execute("select path,uid from links"))) == {original.name}
     finally:
         cat.db.close()
 
@@ -204,11 +212,11 @@ with TemporaryDirectory() as tmp:
 
     cat = Catalog(root,{"name":"temporary"})
     try:
-        assert cat.db.execute("pragma user_version").fetchone() == (1,)
-        assert cat.recipe_paths({"a.csv":"unknown"}) == {"a.csv":"a.csv"}
+        assert cat.project["storage_version"] == 2
+        assert cat.recipe_paths({"a.csv":"unknown"}) == {"a.csv":"Missing Dataset/unknown/a.csv"}
         with raises(ValueError):
             cat.save_fit(path.name,dict(record,values=[np.nan]))
-        assert not cat.db.execute("select 1 from sqlite_master where name='links'").fetchone()
+        assert not cat.fit_records(path.name)
         assert cat.mkdir(root,"  sample  ") == root/"sample"
         recipe = cat.write_recipe("first",{})
         recipe = cat.rename_recipe(recipe,"  ok.JSON  ")
@@ -233,23 +241,26 @@ with TemporaryDirectory() as tmp:
             cat.db.execute("update fit_records set payload=json_set(payload,'$.dataset',0)")
             cat.db.execute("delete from global_runs")
         assert not cat.fit_records(path.name)
-        cat.manage([path,bad],"  test  ")
-        assert (root/"test.csv").exists() and (root/"test.dat").exists()
+        with raises(FileExistsError):
+            cat.manage([path,bad],"  test  ")
+        cat.manage([path],"test")
         cat.scan()
-        cat.manage([root/"test.dat"])
+        cat.manage([bad],"other")
+        assert (root/"test.csv").exists() and (root/"other.dat").exists()
+        cat.scan()
+        cat.manage([root/"other.dat"])
+        cat.scan()
         token = "a"*32
         with cat.db:
-            cat.db.executemany("insert into trash values(?,?)",[(token,"{"),(token,"[]"),
+            cat.db.executemany("insert or replace into trash values(?,?)",[(token,"{"),(token,"[]"),
                 (token,json.dumps({"..":f".trash/{token}/.."}))])
-        assert list(records(cat).values()) == ["test.dat"]
-        for info in ("{","[]",None):
-            with cat.db:
-                cat.db.execute("update project set info=?",(info,))
-            with np.testing.assert_raises_regex(ValueError,"项目文件已损坏"):
+        assert list(records(cat).values()) == ["other.dat"]
+        for info in ("{","[]","null"):
+            cat.file.write_text(info,encoding="utf8")
+            with raises(ValueError):
                 Catalog(root)
-        with cat.db:
-            cat.db.execute("delete from project")
-        with np.testing.assert_raises_regex(ValueError,"项目文件已损坏"):
+        cat.file.unlink()
+        with raises(FileNotFoundError):
             Catalog(root)
     finally:
         cat.db.close()
@@ -310,7 +321,7 @@ with TemporaryDirectory() as tmp:
             assert cleanup.call_count == 2
 
         with w.cat.db:
-            w.cat.db.execute("insert into notes values(?,?)",(source.name,"{"))
+            w.cat.db.execute("insert or replace into notes values(?,?)",(source.name,"{"))
         w.rescan(force=True)
         w.tree.setCurrentItem(w.items[source.name])
         w.inspect()

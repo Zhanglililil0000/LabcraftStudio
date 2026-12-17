@@ -38,9 +38,9 @@ git diff --check
 
 ## 存储与兼容
 
-- 每个实验项目的 project.labcraft 是 SQLite，user_version 为 1。project 保存项目信息，notes 按相对路径保存实验信息。links 将文件路径映射到稳定 UID，软件内移动由 Catalog.relocate 更新。通过 identities 查询时可能写库，预览阶段避免调用。
-- fit_records 存储普通结果和全局绑定，global_runs 保存全局参数及引用。全局记录按组重命名和删除。原始数据摘要用于阻止在已改变的数据上误绘旧拟合。文件在外部移动后不按同名自动认领。
-- 绘图方案 JSON 存于项目的绘图方案目录。保存时记录模型版本、参数快照和图层配置。删除当前方案会保留画布。删除拟合记录不应影响已有图层和方案。更改模型函数前阅读 IPF 适配规则。
+- 现行版本见[存储映射](development/P0.md)和[迁移指南](development/MIGRATION.md)。store_view.py 从 JSON 重建查询视图，storage.py 处理格式、指纹与替换，pairs.py 管理文件对，migration.py 仅处理 V1 升级。禁止把内存 SQL 视图或 index.sqlite 当作源数据修改。
+- 单独执行 python -m tests.test_storage 和 python -m tests.test_robustness。有可信的旧源码目录时运行 python -B -m tests.test_transition <V1源码目录>。此测试会导入指定版本的 catalog.py，仅向临时项目写数据。
+- 方案中的 links 存储 UUID，layers.fit 保留 ID 和参数快照。全局拟合在各成员中保存共享定义。缺失成员需人工核对，禁止按路径猜测。
 - 模型运算使用原始采样数据，显示变换仅用于绘图。画布和导出共享曲线计算。残差不参与主图的辅助线及文字面板编号。
 - 未来若变更数据库版本，同步更新版本检查，并测试现有项目备份、迁移、回滚和重开。
 

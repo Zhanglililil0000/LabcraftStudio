@@ -36,10 +36,13 @@ def records(cat):
                 base=checked(cat.root,stored)
                 if not base.exists(): continue
                 for p in sorted(base.rglob('*')) if base.is_dir() else [base]:
-                    if not p.is_file() or p.is_symlink(): continue
+                    if not p.is_file() or p.is_symlink() or p.name.lower().endswith(".labmeta.json"): continue
                     key=p.relative_to(cat.root).as_posix()
                     checked(cat.root,key)
-                    result[key]=p.relative_to(cat.root/'.trash'/token).as_posix()
+                    original=p.relative_to(cat.root/'.trash'/token).as_posix()
+                    if original.startswith('绘图方案/') and p.suffix.lower()=='.json':
+                        original='PlotPlans/'+original.split('/',1)[1]
+                    result[key]=original
             except (ValueError,OSError,RuntimeError):
                 continue
     return result
@@ -135,15 +138,12 @@ class Recycle:
             file=checked(self.cat.root,key)
             if not file.is_file(): continue
             try:
-                with db:
-                    db.execute('delete from notes where path=?',(os.path.normcase(key),))
-                    if linked: db.execute('delete from links where path=?',(key,))
-                    file.unlink()
-                    removed+=1
-                    if removed==1:
-                        self.history.clear()
-                        self.history_label()
-            except OSError as exc:
+                self.cat.move_pairs({key:key},purge=True)
+                removed+=1
+                if removed==1:
+                    self.history.clear()
+                    self.history_label()
+            except (OSError,ValueError) as exc:
                 failures.append(f'{file.name}：{exc}')
                 continue
             parent=file.parent

@@ -26,7 +26,7 @@ from .catalog import Catalog, parse_meta
 from .canvas import PlotCanvas
 from .recipes import Recipes
 from .metadata import ExperimentInfo
-from .file_tree import FileTree
+from .file_tree import FileTree, plot_plans_icon
 from .processing import Processing
 from .recycle import Recycle
 from .importer import import_one, sources
@@ -187,10 +187,15 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         pref.triggered.connect(self.preferences)
         action(0,'新建项目',self.new_project,'Ctrl+N')
         action(0,'打开项目',self.choose,'Ctrl+O')
+        action(0,'打开项目文件夹',self.choose_folder,'Ctrl+Shift+O')
         action(0,'导入数据',self.import_files,'Ctrl+I',True)
         action(0,'导入文件夹',self.import_dir,'Ctrl+Shift+I')
         action(0,'项目属性',self.project_info,'Ctrl+Alt+P')
         action(0,'刷新',self.rescan,'F5',True)
+        action(0,'导出完整数据文件对',self.export_pair)
+        action(0,'检查完整性与重建索引',self.check_storage)
+        action(0,'解决数据身份冲突',self.resolve_storage)
+        action(0,'查看迁移报告',self.migration_report)
         action(0,'新建空白绘图',self.blank_plot,'Ctrl+Alt+N')
         action(0,'保存绘图方案',self.save,'Ctrl+S')
         action(0,'绘图方案另存为',lambda:self.save(named=True),'Ctrl+Shift+S')
@@ -307,16 +312,79 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 self.record_output(Path(path))
             except Exception as exc: self.warn(exc)
 
+    def export_pair(self):
+        if not self.cat or not self.finish_meta(): return
+        rows=self.selected()
+        if len(rows)!=1: return self.warn('请选择一条光谱')
+        folder=QFileDialog.getExistingDirectory(self,'导出光谱与伴随文件')
+        if not folder: return
+        dest=Path(folder).resolve()/rows[0]['name']
+        try:
+            internal=dest.is_relative_to(self.cat.root)
+            if internal and dest.parent not in self.cat.dirs or dest.is_relative_to(self.cat.recipes):
+                raise ValueError('请选择普通数据文件夹')
+            self.cat.duplicate(rows[0]['id'],dest,independent=internal)
+            if internal: self.rescan(force=True)
+            self.statusBar().showMessage('已导出文件对 '+str(dest),5000)
+        except Exception as exc: self.warn(exc)
+
+    def check_storage(self):
+        if not self.cat or self.rescan(force=True) is False: return
+        QMessageBox.information(self,'项目完整性',chr(10).join(map(str,self.cat.errors)) or '已重建索引，未发现关联异常')
+
+    def resolve_storage(self):
+        from . import storage as st
+        from .pairs import independent_copy
+        if not self.cat or not self.finish_meta(): return
+        cat=self.cat
+        keys=[k for group in cat.conflicts.values() for k in group if k in cat.files]
+        keys.extend(k for k in cat.files if not st.side(cat.root/k).exists())
+        if not keys: return self.check_storage()
+        key,ok=QInputDialog.getItem(self,'解决冲突','指定为独立副本或新导入（仅缺失伴随文件时）。取消可暂缓。',keys,0,False)
+        if not ok: return
+        path=st.side(cat.root/key)
+        try:
+            with st.lock(cat.control):
+                if key in cat.raw:
+                    st.atomic(st.checked(cat.root,path),independent_copy(st.decode(cat.raw[key])),cat.raw[key])
+                else:
+                    cat.register(cat.root/key)
+            self.rescan(force=True)
+        except Exception as exc: self.warn(exc)
+
+    def migration_report(self):
+        if not self.cat: return
+        path=self.cat.control/'migration_report.json'
+        QMessageBox.information(self,'迁移报告',path.read_text(encoding='utf8') if path.is_file() else '无迁移记录')
+
+    def choose_folder(self):
+        path=QFileDialog.getExistingDirectory(self,'选择项目根目录')
+        if not path: return
+        root=Path(path)
+        if root.name=='.labcraft': root=root.parent
+        if not (root/Catalog.filename).is_file() and not (root/'project.labcraft').is_file() and not (root/'.labcraft/migration.json').is_file():
+            return self.warn('未找到项目，请选择项目根目录。')
+        return self.open(root)
+
     def choose(self):
-        path=QFileDialog.getOpenFileName(self,'打开项目','','Labcraft (project.labcraft)')[0]
-        if path: self.open(Path(path).parent)
+        path=QFileDialog.getOpenFileName(self,'打开项目','','Labcraft (*.labcraft project.json)')[0]
+        if path: return self.open_entry(Path(path))
+
+    def open_entry(self,path):
+        if path.name=='project.json' and path.parent.name=='.labcraft':
+            return self.open(path.parent.parent)
+        if path.name.casefold()=='project.labcraft':
+            return self.open(path.parent)
+        if path.suffix.lower()=='.labcraft' and (path.parent/Catalog.filename).is_file():
+            return self.open(path.parent)
+        return self.warn('未找到对应项目，请选择项目根目录中的入口文件。')
 
     def new_project(self):
         root=QFileDialog.getExistingDirectory(self,'选择新建或已有的实验目录')
         if root: self.enter(Path(root))
 
     def enter(self,root):
-        if (root/Catalog.filename).exists(): return self.open(root)
+        if (root/'.labcraft').exists() or (root/'project.labcraft').exists(): return self.open(root)
         info=self.details(root,{'name':root.name})
         if info: return self.open(root,info)
         return False
@@ -326,10 +394,10 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         dlg.setWindowTitle('项目属性' if created else '新建项目')
         dlg.resize(510,470)
         form=QFormLayout(dlg)
-        path=QLabel(str(root/Catalog.filename))
+        path=QLabel(str(root))
         path.setWordWrap(True)
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        form.addRow('项目文件',path)
+        form.addRow('项目文件夹',path)
         if created: form.addRow('创建时间',QLabel(created))
         fields={}
         for key,label in [('name','项目名称'),('owner','负责人'),('system','研究体系'),
@@ -363,7 +431,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
 
     def title(self):
         name=self.cat.info['name']
-        self.mode_panel.setToolTip(str(self.cat.file))
+        self.mode_panel.setToolTip(str(self.cat.root))
         active=self.current_recipe.stem if self.current_recipe else '未命名绘图'
         self.setWindowTitle(f'{name}  ·  {active}  —  Labcraft Studio')
 
@@ -372,7 +440,11 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
 
     def open(self,root,create=None):
         if not self.finish_meta(): return False
-        try: cat=Catalog(root,create)
+        try:
+            from .migration import prepare
+            migrated=prepare(Path(root).resolve(),self) if create is None else False
+            if migrated is None: return False
+            cat=Catalog(root,create)
         except Exception as exc: return self.warn(exc)
         self.timer.stop()
         self.search.clear()
@@ -399,11 +471,14 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.start_buttons.hide()
         self.mode_panel.show()
         self.build(set(),{cat.root})
-        if len(self.bin_items)>self.bin_limit:
+        if not migrated and len(self.bin_items)>self.bin_limit:
             self.trim_bin()
             self.build(set(),{cat.root})
         self.tree.setCurrentItem(self.nodes[cat.root])
-        self.mode_panel.setToolTip(str(cat.file))
+        try:
+            cat.ensure_entry()
+        except (OSError,ValueError) as exc:
+            self.statusBar().showMessage(f'未能生成项目入口，可用 Ctrl+Shift+O 打开项目文件夹。{exc}',12000)
         return True
 
     def folder_for(self,item):
@@ -442,20 +517,23 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                         self.tree.setCurrentItem(item)
                         self.tree.scrollToItem(item)
                 return
-            keys=[p.relative_to(self.cat.root).as_posix() for p in paths]
-            changes=self.cat.move(keys,folder)
+            plans,changes=self.cat.move_items(paths,folder)
         except Exception as exc:
             self.warn(exc)
             return
-        if not changes: return
+        if not plans: return
         self.search.clear()
-        self.rescan(changes)
+        self.rescan(changes,force=True)
         if folder in self.nodes: self.nodes[folder].setExpanded(True)
-        item=self.items.get(next(iter(changes.values())))
+        first=next(iter(plans.values()))
+        item=self.nodes.get(self.cat.root/first) or self.items.get(first)
         if item:
-            self.tree.setCurrentItem(item,0,QItemSelectionModel.NoUpdate)
+            if first in self.items:
+                self.tree.setCurrentItem(item,0,QItemSelectionModel.NoUpdate)
+            else:
+                self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
-        self.statusBar().showMessage(f'已移动 {len(changes)} 个文件至 {folder.name}',5000)
+        self.statusBar().showMessage(f'已移动 {len(plans)} 项至 {folder.name}',5000)
 
     def rescan(self,changes=None,force=False):
         if not self.finish_meta(): return False
@@ -467,7 +545,15 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         selected={changes.get(r['id'],r['id']) for r in self.selected()}
         expanded={p for p,node in self.nodes.items() if node.isExpanded()}
         previous=self.cat.dirs,self.cat.files,self.cat.stamps
-        self.cat.scan()
+        try: self.cat.scan()
+        except Exception as exc: return self.warn(exc)
+        links={key:r['dataset_id'] for key,r in previous[1].items() if 'dataset_id' in r}
+        changes=dict(changes)
+        for layer in self.layers:
+            key=layer['id']
+            if key.startswith('Missing Dataset/'): links[key]=key.split('/')[1]
+        for old,new in self.cat.recipe_paths(links).items():
+            if old!=new: changes.setdefault(old,new)
         if not force and not changes and previous==(self.cat.dirs,self.cat.files,self.cat.stamps):
             self.meta_rows=self.selected()
             self.show_recipes()
@@ -494,10 +580,10 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         file_icon=style.standardIcon(QStyle.SP_FileIcon)
         for path in self.cat.dirs:
             node=QTreeWidgetItem(self.nodes.get(path.parent,self.tree),[path.name or str(path)])
-            node.setFlags(node.flags() & ~Qt.ItemIsDragEnabled)
-            node.setIcon(0,folder_icon)
+            if path in (self.cat.root,self.cat.recipes):
+                node.setFlags(node.flags() & ~Qt.ItemIsDragEnabled)
+            node.setIcon(0,plot_plans_icon() if path==self.cat.recipes else folder_icon)
             node.setToolTip(0,str(path))
-            node.setExpanded(path in expanded)
             self.nodes[path]=node
         for key,row in self.cat.files.items():
             path=self.cat.path(row)
@@ -507,6 +593,13 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             node.setIcon(0,file_icon)
             node.setToolTip(0,str(path))
             self.items[key]=node
+        # Keep the complete plans subtree just above the recycle bin.
+        root=self.nodes[self.cat.root]
+        plans=self.nodes.get(self.cat.recipes)
+        if plans is not None:
+            root.addChild(root.takeChild(root.indexOfChild(plans)))
+        for path in expanded:
+            if path in self.nodes: self.nodes[path].setExpanded(True)
         self.populate_bin()
         self.tree.blockSignals(False)
         self.show_recipes(True)
@@ -610,6 +703,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         folder=self.folder_for(current)
         if folder.is_file(): folder=folder.parent
         for path in self.nodes:
+            if path.is_relative_to(self.cat.recipes): continue
             dest.addItem(str(path.relative_to(self.cat.root)) if path!=self.cat.root else '项目根目录',str(path))
         dest.setCurrentIndex(max(0,dest.findData(str(folder))))
         form.addRow(f'目标目录（{len(jobs)} 个文件）',dest)
@@ -638,6 +732,12 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 if progress.wasCanceled(): break
                 try:
                     target=import_one(source,destination/subdir,self.cat.root,include_header)
+                    identity=target.stat().st_ino
+                    try:
+                        self.cat.register(target,source)
+                    except Exception:
+                        if target.stat().st_ino==identity: target.unlink()
+                        raise
                     saved.append(target.relative_to(self.cat.root).as_posix())
                 except Exception as exc: errors.append(f'{source}  {exc}')
         finally:
@@ -680,9 +780,15 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         except (OSError,RuntimeError) as exc:
             return self.warn(exc)
         if not paths: return
+        if len(paths)==1 and paths[0].is_file() and (paths[0].suffix.lower()=='.labcraft' or
+                (paths[0].name=='project.json' and paths[0].parent.name=='.labcraft')):
+            self.open_entry(paths[0])
+            e.setDropAction(Qt.CopyAction)
+            e.accept()
+            return
         if self.cat and any(p.is_relative_to(self.cat.root/'.trash') for p in paths):
             return self.warn('回收站数据请先还原')
-        if self.cat and any(not p.is_relative_to(self.cat.root) for p in paths) and not any(p.name==Catalog.filename or (p/Catalog.filename).is_file() for p in paths):
+        if self.cat and any(not p.is_relative_to(self.cat.root) for p in paths) and not any(p.name=='project.labcraft' or (p/'project.labcraft').is_file() or (p/Catalog.filename).is_file() for p in paths):
             e.setDropAction(Qt.CopyAction)
             e.accept()
             self.import_data(paths)
@@ -716,6 +822,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
         try:
             changes=self.cat.manage(paths)
+            self.cat.scan()
             self.trim_bin()
             self.rescan(changes,force=True)
             self.bin_node.setExpanded(True)

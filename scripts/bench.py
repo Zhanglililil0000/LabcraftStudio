@@ -27,6 +27,7 @@ with TemporaryDirectory(dir='.') as d:
         for i in range(300):
             (root/f'scan{i}.csv').write_bytes(Path('samples/SFG_0.csv').read_bytes() if i<32 else b'1,2')
         measure('open',lambda:w.open(root,{'name':'test'}))
+        measure('reopen',lambda:w.open(root))
         measure('search',lambda:w.search.setText('scan1'))
         w.search.clear()
         measure('32 curves',lambda:w.add_layers(list(w.items)[:32]))

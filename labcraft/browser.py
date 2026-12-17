@@ -296,7 +296,7 @@ class Browsing:
         row=QHBoxLayout(self.start_buttons)
         row.setContentsMargins(0,0,0,0)
         from PySide6.QtWidgets import QPushButton
-        for text,fn in [('新建项目',self.new_project),('打开项目',self.choose)]:
+        for text,fn in [('新建项目',self.new_project),('打开项目',self.choose),('打开文件夹',self.choose_folder)]:
             button=QPushButton(text)
             button.clicked.connect(fn)
             row.addWidget(button)

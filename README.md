@@ -1,4 +1,8 @@
-# Labcraft Studio
+# Labcraft Studio · Storage V2 Transition
+
+[迁移指南](docs/development/MIGRATION.md) · [存储映射](docs/development/P0.md) · [验证记录](docs/development/P7.md)
+
+旧项目确认升级后会自动清理被替代的旧管理文件，不保留旧版备份。未确认时不会开始迁移。
 
 面向 SFG、SHG、Raman、IR-AS 和时间序列实验的 Windows 桌面工具。用项目目录管理原始数据和实验信息，在同一张图上比较光谱与 Igor Pro 拟合结果，也可以直接从光谱计算信噪比。
 
@@ -16,7 +20,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-以后双击 `run.bat` 即可启动。脚本按顺序检查 `LABCRAFT_PYTHON` 指定的解释器、项目中的 `.venv` 和 `venv`、已激活的环境、系统 Python 和自动发现的 Conda 环境。只有能导入全部四项依赖的解释器才会被选用。自动发现 Conda 环境时，优先检查名称包含 `labcraft` 或 `py313` 的环境。
+以后双击 `run.bat` 即可启动。脚本按顺序检查 `LABCRAFT_PYTHON` 指定的解释器、项目中的 `.venv` 和 `venv`、已激活的环境、系统 Python 和自动发现的 Conda 环境。启动脚本要求 Python 3.12 或更高版本，并检查能否导入全部四项依赖。推荐使用 Python 3.13。自动发现 Conda 环境时，优先检查名称包含 `labcraft` 或 `py313` 的环境。
 
 在 PowerShell 中可用 `$env:LABCRAFT_PYTHON = (Get-Command python.exe).Source` 指定当前解释器。设置 `$env:LABCRAFT_DRY_RUN = '1'` 后运行 `.\run.bat` 可只查看选中的路径。用 `Remove-Item Env:LABCRAFT_DRY_RUN` 恢复正常启动。自动化运行时可设置 `LABCRAFT_NO_PAUSE=1` 跳过出错后的按键等待。
 
@@ -83,7 +87,7 @@ K4 = 10
 | 报告用图片 | **Ctrl+E** 导出 PNG 或 SVG | 只输出可见图层，导出后仍需单独保存方案 |
 | 拟合曲线的数值 | 「拟合结果 → 导出」勾选强度、实部、虚部 | 沿用原始采样点，或指定范围与点数或步长，保存为 CSV |
 
-下次启动按 **Ctrl+O** 打开项目里的 `project.labcraft`。**备份或迁移时复制整个项目目录**，包括数据库、数据文件和绘图方案。建议在程序内移动和重命名文件，以保持关联。异常点修复确认写回后会修改项目内的数据文件，请事先备份。
+下次启动按 **Ctrl+O** 选择根目录中的 `打开项目.labcraft`，或按 **Ctrl+Shift+O** 选择项目文件夹。缺失的入口文件会在打开项目后自动补建。**移动单条光谱时同步移动同名的 .labmeta.json**。可在资源管理器中移动整个数据目录，再按 F5。完整复制项目时请保留 .labcraft、PlotPlans 和 .trash。异常点修复会修改数据，建议先创建实验备份。
 
 ## Raman 光谱与 CSV 表头
 

@@ -1,4 +1,11 @@
 0.1 三栏窗口、仓库切换、虚拟项目树和两种导入模式。
+
+## Storage V2 Transition · 2026-12-17
+
+- 光谱伴随文件、可重建索引、UUID 方案引用、文件对管理和完整性检查。
+- V1 只在确认升级时迁移，核验后清理旧管理文件。保留 V1 迁移入口。
+- 兼容性及待验证场景见 [P7 记录](docs/development/P7.md)。
+
 v0.2 Gallery, list, columns and asynchronous previews
 v0.3 Plot controls, recipes and scientific export
 v0.4 Metadata, batch editing and filters

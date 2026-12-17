@@ -57,6 +57,29 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert not w.enter(root) and not (root/Catalog.filename).exists()
     QTimer.singleShot(20,lambda:app.activeModalWidget().accept())
     assert w.enter(root)
+    entry=root/Catalog.entry_name
+    assert json.loads(entry.read_bytes())=={'project':Catalog.filename}
+    entry.unlink()
+    config=(root/Catalog.filename).read_bytes()
+    with patch.object(QFileDialog,'getExistingDirectory',return_value=str(root)):
+        assert w.choose_folder() and entry.is_file()
+    for target in (entry,root/Catalog.filename):
+        with patch.object(QFileDialog,'getOpenFileName',return_value=(str(target),'')):
+            assert w.choose() and w.cat.root==root
+    entry.write_bytes(b'keep')
+    assert w.open(root) and entry.read_bytes()==b'keep'
+    assert (root/Catalog.filename).read_bytes()==config
+    entry.unlink()
+    assert w.open(root)
+    def check_tree_footer():
+        parent=w.nodes[w.cat.root]
+        plans=w.nodes[w.cat.recipes]
+        assert parent.child(parent.childCount()-2) is plans
+        assert parent.child(parent.childCount()-1) is w.bin_node
+        assert not plans.icon(0).isNull() and plans.icon(0).cacheKey()!=parent.icon(0).cacheKey()
+    check_tree_footer()
+    w.rescan(force=True)
+    check_tree_footer()
     def edit_info():
         dlg=app.activeModalWidget()
         fields=dlg.findChildren(QLineEdit)
@@ -138,7 +161,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
         pl.export(path,w.data(),w.cfg)
         assert path.stat().st_size>1000
     from unittest.mock import patch
-    recipes=root/'绘图方案'
+    recipes=root/'PlotPlans'
     assert recipes.is_dir()
     with patch.object(w,'recipe_destination',return_value=None):
         assert w.save() is None and not list(recipes.glob('*.json'))
@@ -403,7 +426,8 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     w.fit()
     app.processEvents()
     assert all(p.read_bytes()==b for p,b in original.items())
-    assert len(list(root.rglob('*')))==16  # includes nested and annotated plots
+    assert (root/Catalog.entry_name).is_file()
+    assert len([f for f in root.rglob('*') if f!=root/Catalog.entry_name and '.labcraft' not in f.parts and not f.name.endswith('.labmeta.json')])==15  # includes nested and annotated plots
     from PySide6.QtTest import QTest
     for i in [10,2]: shutil.copyfile('samples/SFG_0.csv',second/f'scan{i}.csv')
     QTest.qWait(1250)
@@ -415,7 +439,8 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     moved=Path(d).resolve()/'移动后'
     shutil.copytree(root,moved)
     assert w.open(moved)
-    recipe=str(moved/'绘图方案'/saved.name)
+    check_tree_footer()
+    recipe=str(moved/'PlotPlans'/saved.name)
     assert w.cat.info['owner']=='Lab'
     assert json.loads(w.cat.files['Water/SFG_0.csv']['meta'])['sample']=='ACN'
     w.tree.itemDoubleClicked.emit(w.recipe_items[Path(recipe)],0)
@@ -472,6 +497,29 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
         def mimeData(self): return w.tree.mimeData(w.tree.selectedItems())
         def position(self): return w.tree.visualItemRect(w.nodes[dest]).center().toPointF()
         def acceptProposedAction(self): pass
+    branch=moved/'ACN'
+    assert not w.nodes[moved].flags() & Qt.ItemIsDragEnabled
+    assert w.nodes[branch].flags() & Qt.ItemIsDragEnabled
+    with patch.object(w,'warn') as warning:
+        w.move_files([branch],branch/'2026-12-14')
+        warning.assert_called_once()
+    uid=w.cat.identities([old[1]])[old[1]]
+    w.tree.setCurrentItem(w.nodes[branch])
+    w.items[old[1]].setSelected(True)
+    w.tree.expandAll()
+    w.tree.scrollToItem(w.nodes[dest])
+    app.processEvents()
+    assert not Drop().mimeData().hasUrls()
+    w.tree.dropEvent(Drop())
+    new_key=(dest/old[1]).relative_to(moved).as_posix()
+    assert not branch.exists() and (dest/old[1]).read_bytes()==expected[1]
+    assert w.cat.identities([new_key])[new_key]==uid
+    assert new_key in [layer['id'] for layer in w.layers]
+    assert w.tree.currentItem()==w.nodes[dest/'ACN']
+    w.undo()
+    assert (moved/old[1]).is_file() and not (dest/'ACN').exists()
+    assert w.cat.identities([old[1]])[old[1]]==uid
+    w.restore(old,True)
     w.tree.expandAll()
     w.tree.scrollToItem(w.nodes[dest])
     app.processEvents()
@@ -623,6 +671,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     extra=moved/'Gallery'
     extra.mkdir()
     for i in range(19): shutil.copyfile('samples/SFG_0.csv',extra/f'spectrum_{i}.csv')
+    for source in extra.glob('*.csv'): w.cat.register(source)
     w.rescan()
     browser=w.browser
     gallery=browser.gallery
@@ -696,6 +745,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     target=root/'trial.csv'
     raw='波数,强度,其他\r\n5,120,2\r\n4,10,2\r\n3,"100",2\r\n2,14,2\r\n1,150,2\r\n'.encode('utf-8-sig')
     target.write_bytes(raw)
+    w.cat.register(target)
     w.rescan(force=True)
     w.tree.setCurrentItem(w.items[target.name])
     w.backup_data(target.name)
@@ -778,7 +828,9 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert w.bin_items
     keep={root/k:(root/k).read_bytes() for k in w.bin_items}
     extras=[root/f'purge{i}.csv' for i in range(3)]
-    for path in extras: path.write_bytes(raw)
+    for path in extras:
+        path.write_bytes(raw)
+        w.cat.register(path)
     w.rescan(force=True)
     w.rescan(w.cat.manage(extras),force=True)
     keys=[k for k,v in w.recycled.items() if v in [p.name for p in extras]]

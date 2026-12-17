@@ -428,19 +428,14 @@ class Processing:
             dest=path.with_name('[backup]'+path.name)
             data=path.read_bytes()
             if dest.exists(): raise ValueError('同名备份已存在，请先重命名已有备份')
-            with dest.open('xb') as stream:
-                try: stream.write(data)
-                except Exception:
-                    stream.close()
-                    dest.unlink()
-                    raise
+            self.cat.duplicate(key,dest)
             def reverse():
                 check(dest,data)
                 if len(self.bin_items)>=self.bin_limit: raise ValueError('回收站已满，请先调整上限')
                 self.rescan(self.cat.manage([dest]),force=True)
-            meta=parse_meta(self.cat.files[key]['meta'])
+
             self.rescan(force=True)
-            self.cat.update([self.cat.files[dest.relative_to(self.cat.root).as_posix()]],meta)
+
             self.remember('创建数据备份',inverse=reverse)
             self.statusBar().showMessage('已备份 · '+dest.name,5000)
         except Exception as exc: self.warn(exc)
@@ -483,9 +478,9 @@ class Processing:
                 if new==doc.raw: return
                 if QMessageBox.question(self,'写回 CSV',f'将修改 {key} 的表头。继续？',
                                         QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
-                replace(path,doc.raw,new)
+                self.cat.process(key,doc.raw,new,'header')
                 def reverse():
-                    replace(path,new,doc.raw)
+                    self.cat.process(key,new,doc.raw,'undo-header')
                     self.rescan(force=True)
                 self.remember('编辑 CSV 表头',inverse=reverse)
                 self.rescan(force=True)
@@ -510,9 +505,9 @@ class Processing:
             if QMessageBox.question(self,'修改原文件',msg,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
             new=doc.changed(col,idx,means)
             old=doc.raw
-            replace(path,old,new)
+            self.cat.process(key,old,new,'repair')
             def reverse():
-                replace(path,new,old)
+                self.cat.process(key,new,old,'undo-repair')
                 self.rescan(force=True)
             self.remember('去除异常点',inverse=reverse)
             self.rescan(force=True)

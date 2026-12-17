@@ -118,7 +118,7 @@ class Recipes:
                 layer.update(x=recipe.get('x',0),y=recipe.get('y',1))
                 layers.append(layer)
         for layer in layers:
-            layer['id']=mapping.get(layer['id'],layer['id'])
+            layer['id']=mapping.get(layer['id'],'Missing Dataset/unresolved/'+Path(layer['id']).name)
         return cfg,layers
 
     def plot_changed(self):
@@ -183,6 +183,7 @@ class Recipes:
             state=self.snapshot()
             previous=json.loads(path.read_text(encoding='utf8')) if path else None
             if path:
+                recipe={**previous,**recipe}
                 self.cat.replace_recipe(path,recipe,self.recipe_stamp)
             else:
                 path=self.cat.write_recipe(stem,recipe,folder)

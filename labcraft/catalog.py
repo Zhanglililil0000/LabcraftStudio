@@ -57,46 +57,14 @@ def natural(name):
     return [int(t) if t.isdigit() else t.casefold() for t in re.split(r'(\d+)', name)]
 
 
-class Catalog:
-    filename = 'project.labcraft'
+from .store_view import Store
+from . import storage as st
 
-    def __init__(self, root, create=None):
-        self.root = Path(root).resolve()
-        self.file = self.root/self.filename
-        if create is not None:
-            self.file.touch(exist_ok=False)
-        if self.file.is_symlink() or not self.file.is_file():
-            raise ValueError('目录中没有有效的 project.labcraft')
-        self.db = sqlite3.connect(self.file.as_uri()+'?mode=rw',uri=True)
-        try:
-            if create is not None:
-                with self.db:
-                    self.db.execute('begin')
-                    self.db.execute('create table project(id text primary key, created text, info text)')
-                    self.db.execute('create table notes(path text primary key, meta text)')
-                    self.db.execute('insert into project values(?,?,?)',
-                        (uuid.uuid4().hex,datetime.now().astimezone().isoformat(timespec='seconds'),
-                         json.dumps(create,ensure_ascii=False)))
-                    self.db.execute('pragma user_version=1')
-            if self.db.execute('pragma user_version').fetchone()[0]!=1:
-                raise ValueError('无法识别项目文件版本')
-            row=self.db.execute('select id,created,info from project').fetchone()
-            if row is None: raise ValueError('项目文件已损坏')
-            self.uid,self.created,raw=row
-            try:
-                self.info=json.loads(raw)
-            except (TypeError,ValueError) as exc:
-                raise ValueError('项目文件已损坏') from exc
-            if not isinstance(self.info,dict): raise ValueError('项目文件已损坏')
-            if not self.info.get('name'): raise ValueError('项目名称缺失')
-            self.recipes=self.root/'绘图方案'
-            try: self.ensure_recipes()
-            except OSError: pass  # allow browsing read-only projects
-            self.scan()
-        except Exception:
-            self.db.close()
-            raise
 
+from .pairs import Pairs
+
+class Catalog(Store,Pairs):
+    extensions = EXT
     def ensure_recipes(self):
         if self.recipes.is_symlink() or is_junction(self.recipes):
             raise OSError('绘图方案目录不能是链接，请检查项目目录')
@@ -143,14 +111,14 @@ class Catalog:
         folder=self.recipe_folder(folder or self.recipes)
         if not valid_name(stem):
             raise ValueError('请输入有效的方案名称')
-        payload=json.dumps(recipe,ensure_ascii=False,indent=2)
+        if 'links' not in recipe:
+            recipe=dict(recipe,links=self.identities([l['id'] for l in recipe.get('layers',[])] or recipe.get('ids',[])))
         index=1
         while True:
             suffix='' if index==1 else f'_{index}'
             dest=folder/f'{stem}{suffix}.json'
             try:
-                with dest.open('x',encoding='utf8') as stream:
-                    stream.write(payload)
+                st.atomic(dest,recipe)
                 return dest
             except FileExistsError:
                 index+=1
@@ -160,62 +128,20 @@ class Catalog:
         self.recipe_folder(path.parent)
         if path.suffix.lower()!='.json' or path.is_symlink():
             raise ValueError('只能更新当前项目的方案')
-        payload=json.dumps(recipe,ensure_ascii=False,indent=2)
-        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as stream:
-            temp=Path(stream.name)
-        try:
-            temp.write_text(payload,encoding='utf8')
-            if path.stat().st_mtime_ns!=stamp:
-                raise ValueError('方案已在外部修改，请另存为')
-            os.replace(temp,path)
-        finally:
-            temp.unlink(missing_ok=True)
-
-    def edit(self,info):
-        with self.db:
-            self.db.execute('update project set info=? where id=?',
-                            (json.dumps(info,ensure_ascii=False),self.uid))
-        self.info=info
-
-    def scan(self):
-        annotations = dict(self.db.execute('select path,meta from notes'))
-        self.dirs = []
-        self.files = {}
-        self.errors = []
-        self.stamps={}
-        pending=[self.root]
-        while pending:
-            folder=pending.pop()
-            self.dirs.append(folder)
-            try:
-                with os.scandir(folder) as entries:
-                    files=sorted(entries,key=lambda e:natural(e.name))
-            except OSError as exc:
-                self.errors.append(exc)
-                continue
-            children=[]
-            prefix=folder.relative_to(self.root).as_posix()
-            for entry in files:
-                try:
-                    if entry.is_symlink(): continue
-                    if entry.is_dir():
-                        if entry.name not in {'.git','.obsidian','.trash'} and not entry_is_junction(entry):
-                            children.append(Path(entry.path))
-                        continue
-                    if os.path.splitext(entry.name)[1].lower() not in EXT: continue
-                    key=entry.name if prefix=='.' else prefix+'/'+entry.name
-                    self.stamps[key]=entry.stat().st_mtime_ns
-                    self.files[key]=dict(id=key,name=entry.name,meta=annotations.get(os.path.normcase(key),'{}'))
-                except OSError as exc:
-                    self.errors.append(exc)
-            pending.extend(reversed(children))
+        if 'links' not in recipe:
+            recipe=dict(recipe,links=self.identities([l['id'] for l in recipe.get('layers',[])] or recipe.get('ids',[])))
+        data=path.read_bytes()
+        if path.stat().st_mtime_ns!=stamp:
+            raise ValueError('方案已在外部修改，请另存为')
+        st.atomic(path,recipe,data)
 
     def path(self, row):
         return self.root/row['id']
 
     def update(self, rows, changes):
+        self._identities([row["id"] for row in rows])
         pending=[]
-        with self.db:
+        with self.write():
             for row in rows:
                 meta = parse_meta(row['meta'])
                 meta.update(changes)
@@ -232,7 +158,7 @@ class Catalog:
 
     def mkdir(self,parent,name):
         target=name.strip()
-        if not valid_name(target) or target.casefold() in {'.git','.obsidian','.trash'}:
+        if not valid_name(target) or target.casefold() in {'.labcraft','.git','.obsidian','.trash'}:
             raise ValueError('请使用有效的单级文件夹名称')
         path=self.checked_folder(parent)/target
         path.mkdir()
@@ -263,7 +189,7 @@ class Catalog:
             raise ValueError('请关联全部数据集')
         group=uuid.uuid4().hex
         run=dict(run,name=name)
-        with self.db:
+        with self.write():
             self.db.execute('begin immediate')
             self.db.execute('create table if not exists global_runs(id text primary key,payload text)')
             self.db.execute('insert into global_runs values(?,?)',(group,json.dumps(run,allow_nan=False)))
@@ -275,7 +201,7 @@ class Catalog:
 
     def change_fit(self,record,name=None):
         """Rename a whole fit or remove its records, leaving plot snapshots intact."""
-        with self.db:
+        with self.write():
             self.db.execute('begin immediate')
             waves=None
             if 'run' in record:
@@ -305,7 +231,7 @@ class Catalog:
                                     (r['name'],json.dumps(r,allow_nan=False),r['id']))
 
     def save_fit(self,key,record):
-        with self.db:
+        with self.write():
             self.db.execute('begin immediate')
             uid=self._identities([key])[key]
             self._insert_fit(uid,record)
@@ -325,7 +251,7 @@ class Catalog:
             'select payload from snr_records join links using(uid) where path=? order by snr_records.rowid desc',(key,))]
 
     def save_snr(self,key,result):
-        with self.db:
+        with self.write():
             self.db.execute('begin immediate')
             uid=self._identities([key])[key]
             self.db.execute('create table if not exists snr_records(uid text,x integer,y integer,payload text,primary key(uid,x,y))')
@@ -333,48 +259,63 @@ class Catalog:
                             (uid,result['x'],result['y'],json.dumps(result,allow_nan=False)))
 
     def identities(self,keys):
-        with self.db:
-            return self._identities(keys)
+        return self._identities(keys)
 
     def _identities(self,keys):
-        if keys:
-            self.db.execute('create table if not exists links(path text primary key, uid text unique)')
-            result={}
-            for key in keys:
-                row=self.db.execute('select uid from links where path=?',(key,)).fetchone()
-                if row:
-                    result[key]=row[0]
-                else:
-                    result[key]=uuid.uuid4().hex
-                    self.db.execute('insert into links values(?,?)',(key,result[key]))
-            return result
-        return {}
+        result = {}
+        for key in keys:
+            if key.startswith('Missing Dataset/'):
+                result[key]=key.split('/')[1]
+            elif key in self.docs:
+                result[key]=self.docs[key]['dataset_id']
+            else:
+                raise ValueError('请先解决缺少或冲突的伴随文件 '+key)
+        return result
 
     def recipe_paths(self,links):
-        if not links: return {}
-        if not self.db.execute("select 1 from sqlite_master where type='table' and name='links'").fetchone():
-            return {key:key for key in links}
-        rows=dict(self.db.execute('select uid,path from links'))
-        return {key:rows.get(uid,key) for key,uid in links.items()}
+        rows={v['dataset_id']:key for key,v in self.files.items() if 'dataset_id' in v}
+        return {key:rows.get(uid,'Missing Dataset/'+uid+'/'+Path(key).name)
+                for key,uid in (links or {}).items()}
 
     def move(self,keys,folder):
+        return self.move_items([self.root/key for key in keys],folder)[1]
+
+    def move_items(self,paths,folder):
         self.checked_folder(folder)
+        plans={}
         changes={}
         targets=set()
-        for key in keys:
-            source=self.path(self.files[key])
-            if source.parent==folder: continue
-            if not source.is_file() or source.resolve()!=source:
+        selected=dict.fromkeys(paths)
+        for source in selected:
+            if any(parent in selected for parent in source.parents): continue
+            key=source.relative_to(self.root).as_posix()
+            directory=source in self.dirs
+            if directory:
+                self.checked_folder(source)
+                if source in (self.root,self.recipes) or (source/'.labcraft').exists() or (source/'project.labcraft').exists():
+                    raise ValueError('不能移动项目根目录、方案根目录或子项目')
+                if folder.is_relative_to(source):
+                    raise ValueError('不能将文件夹移入自身或其子目录')
+            elif key not in self.files or not source.is_file() or source.resolve()!=source:
                 raise ValueError(f'源文件已变更，请刷新：{key}')
+            if folder.is_relative_to(self.recipes)!=source.is_relative_to(self.recipes):
+                raise ValueError('数据和绘图方案请在各自的目录内移动')
+            if source.parent==folder: continue
             target=folder/source.name
             new=target.relative_to(self.root).as_posix()
             if (target in targets or os.path.lexists(target) or
                     self.db.execute('select 1 from notes where path=?',(os.path.normcase(new),)).fetchone()):
-                raise FileExistsError(f'目标目录已有同名文件或实验记录：{source.name}，未移动')
+                raise FileExistsError(f'目标目录已有同名项或实验记录：{source.name}，未移动')
             targets.add(target)
-            changes[key]=new
-        self.relocate(changes,changes)
-        return changes
+            plans[key]=new
+            if directory:
+                for old in self.files:
+                    if old.startswith(key+'/'):
+                        changes[old]=new+old[len(key):]
+            else:
+                changes[key]=new
+        if plans: self.relocate(plans,changes)
+        return plans,changes
 
     def relocate(self,paths,changes,trash=None,restore=None):
         moved=[]
@@ -384,33 +325,9 @@ class Catalog:
             watched=[d for d in watcher.directories() if any(Path(d).is_relative_to(self.root/p) for p in paths)]
             if watched: watcher.removePaths(watched)
         try:
-            with self.db:
-                self.db.execute('begin immediate')
-                linked=self.db.execute("select 1 from sqlite_master where type='table' and name='links'").fetchone()
-                try:
-                    for old,new in changes.items():
-                        self.db.execute('update notes set path=? where path=?',
-                                        (os.path.normcase(new),os.path.normcase(old)))
-                        if linked:
-                            self.db.execute('update links set path=? where path=?',(new,old))
-                except sqlite3.IntegrityError as exc:
-                    raise ValueError('目标路径在项目数据库中已有残留记录，未移动') from exc
-                if trash:
-                    self.db.execute('create table if not exists trash(token text, paths text)')
-                    self.db.execute('insert into trash values(?,?)',(trash,json.dumps(paths)))
-                if restore:
-                    self.db.execute('delete from trash where token=?',(restore,))
-                for old,new in paths.items():
-                    # Windows rename refuses overwrites and never copies across volumes.
-                    (self.root/old).rename(self.root/new)
-                    moved.append((old,new))
-        except Exception as exc:
-            failed=[]
-            for old,new in reversed(moved):
-                try: (self.root/new).rename(self.root/old)
-                except OSError: failed.append(new)
+            self.move_pairs(paths,trash,restore)
+        except Exception:
             if watched: watcher.addPaths(watched)
-            if failed: raise RuntimeError('未能恢复，请检查：'+', '.join(failed)) from exc
             raise
 
         if getattr(self,'on_move',None):
@@ -436,7 +353,7 @@ class Catalog:
                 token=uuid.uuid4().hex
             else:
                 target=name.strip()
-                if not valid_name(target) or target.casefold() in {'.trash','.git','.obsidian'}:
+                if not valid_name(target) or target.casefold() in {'.trash','.labcraft','.git','.obsidian'}:
                     raise ValueError('无效名称')
             for p in paths:
                 if any(parent in paths for parent in p.parents): continue

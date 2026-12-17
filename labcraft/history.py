@@ -168,7 +168,7 @@ class History:
             self.recording_blocked=False
 
     def reverse_metadata(self,values):
-        with self.cat.db:
+        with self.cat.write():
             for key,value in values.items():
                 self.cat.db.execute('insert or replace into notes values(?,?)',(os.path.normcase(key),value))
         for key,value in values.items():

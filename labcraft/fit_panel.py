@@ -464,7 +464,7 @@ class FitPanel(QWidget):
                     self.records.setCurrentIndex(i)
         except sqlite3.IntegrityError:
             self.host.warn("该光谱已有同名记录")
-        except (ValueError, sqlite3.Error) as exc:
+        except (ValueError, OSError, sqlite3.Error) as exc:
             self.host.warn(exc)
 
     def show_raw(self, row, column):

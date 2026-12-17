@@ -85,6 +85,10 @@ def import_one(source, folder, root, header=False):
         while True:
             suffix='' if index==1 else f'_{index}'
             target=folder/(stem+suffix+'.csv')
+            from .storage import side
+            if side(target).exists():
+                index+=1
+                continue
             try:
                 if os.name=='nt':
                     temp.rename(target)  # Windows refuses existing destinations

@@ -71,7 +71,7 @@ set "extra=%prefix%Library\bin;%prefix%Scripts;%prefix:~0,-1%;"
 rem Isolate each probe so a rejected environment cannot supply the next one's DLLs.
 setlocal EnableDelayedExpansion
 set "PATH=!extra!!PATH!"
-"!candidate!" -c "import PySide6, pyqtgraph, numpy, matplotlib" >nul 2>&1
+"!candidate!" -c "import sys; sys.version_info >= (3, 12) or sys.exit(1); import PySide6, pyqtgraph, numpy, matplotlib" >nul 2>&1
 if not "!errorlevel!"=="0" exit /b 1
 endlocal
 set "chosen=%candidate%"
@@ -119,7 +119,7 @@ if not "%result%"=="0" if not "%LABCRAFT_NO_PAUSE%"=="1" pause
 exit /b %result%
 
 :no_python
-echo 未找到依赖齐全的 Python 环境。请按 README 创建虚拟环境：
+echo 未找到依赖齐全的 Python 3.12 或更高版本环境。请按 README 创建虚拟环境：
 echo   PySide6 / pyqtgraph / numpy / matplotlib
 echo   py -3.13 -m venv .venv
 echo   .venv\Scripts\python.exe -m pip install -r requirements.txt
