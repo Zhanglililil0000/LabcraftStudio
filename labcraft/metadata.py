@@ -1,17 +1,17 @@
 """Experiment inspector selection, validation and deferred writes."""
-import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 
 from .browser import BIN
+from .catalog import parse_meta
 
 
 class ExperimentInfo:
     def collapse_empty_rate(self):
         if 'rate' in self.pending_meta or self.fields['rate'][1].text().strip():
             return
-        if any(json.loads(row['meta']).get('rate','').strip() for row in self.meta_rows):
+        if any(str(parse_meta(row['meta']).get('rate') or '').strip() for row in self.meta_rows):
             return
         self.field_actions['rate'][0].setChecked(False)
         self.toggle_field('rate',False)
@@ -95,8 +95,9 @@ class ExperimentInfo:
         return False
 
     def selected(self):
+        if not self.cat: return []
         return [self.cat.files[k] for item in self.tree.selectedItems()
-                if (k:=item.data(0,Qt.UserRole)) in self.items]
+                if (k:=item.data(0,Qt.UserRole)) in self.items and k in self.cat.files]
 
     def inspect(self):
         if not self.finish_meta(): return
@@ -108,12 +109,12 @@ class ExperimentInfo:
         deleted=node.data(0,BIN) if node and node.isSelected() else None
         recycled=self.recycled.get(deleted) if deleted and deleted!='bin' else None
         paths=[r['id'] for r in rows]
-        metas=[json.loads(r['meta']) for r in rows]
+        metas=[parse_meta(r['meta']) for r in rows]
         if recycled and not rows:
             import os
             paths=[recycled]
             record=self.cat.db.execute('select meta from notes where path=?',(os.path.normcase(deleted),)).fetchone()
-            if record: metas=[json.loads(record[0])]
+            if record: metas=[parse_meta(record[0])]
         name=Path(paths[0]).name if len(paths)==1 else f'已选 {len(paths)} 个文件' if paths else '请选择光谱'
         self.info.setText(name)
         self.info.setToolTip(chr(10).join(paths))

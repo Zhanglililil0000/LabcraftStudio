@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from . import plotting as pl
 from .browser import BIN
+from .catalog import recipe_stem
 from .history import editing
 
 
@@ -25,7 +26,8 @@ class Recipes:
                                 key=lambda p:p.name.casefold()))
         for path in self.recipe_items.keys()-set(paths):
             node=self.recipe_items.pop(path)
-            node.parent().removeChild(node)
+            parent=node.parent()
+            if parent: parent.removeChild(node)
         for path in paths:
             if path not in self.recipe_items:
                 node=QTreeWidgetItem(self.nodes[path.parent],[path.stem])
@@ -66,7 +68,10 @@ class Recipes:
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
-        if dialog.exec(): return name.text(),combo.currentData()
+        try:
+            if dialog.exec(): return name.text(),combo.currentData()
+        finally:
+            dialog.deleteLater()
 
     def activate_node(self,item,column=0):
         path=item.data(0,Qt.UserRole+1)
@@ -95,13 +100,18 @@ class Recipes:
         self.fit()
 
     def recipe_content(self,recipe):
+        if not isinstance(recipe,dict) or not isinstance(recipe.get('cfg'),dict):
+            raise ValueError('绘图方案格式无效')
+        layers=recipe.get('layers',[])
+        if not isinstance(layers,list) or any(not isinstance(layer,dict) or 'id' not in layer for layer in layers):
+            raise ValueError('绘图方案图层格式无效')
         mapping=self.cat.recipe_paths(recipe.get('links'))
         cfg={**pl.defaults,**recipe['cfg']}
         cfg.pop('norm',None)
         cfg.pop('step',None)
         cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(cfg['mode'],cfg['mode'])
         cfg.setdefault('guides',[])
-        layers=recipe.get('layers',[])
+        layers=[layer.copy() for layer in layers]
         if 'layers' not in recipe:
             for i,key in enumerate(recipe['ids']):
                 layer=self.new_layer(key,i)
@@ -150,6 +160,7 @@ class Recipes:
             return False
 
     def save(self,checked=False,*,named=False):
+        if not self.cat: return
         rows=self.layers
         if not rows and not self.current_recipe and not self.plot_changed():
             self.statusBar().showMessage('请先选择要保存的光谱',4000)
@@ -162,7 +173,7 @@ class Recipes:
             result=self.recipe_destination(path)
             if not result: return
             stem,folder=result
-            stem=stem.strip().removesuffix('.json')
+            stem=recipe_stem(stem)
             if not stem: return self.warn('请输入方案名称')
             path=None
         try:
@@ -188,15 +199,16 @@ class Recipes:
         if path:
             try:
                 recipe=json.loads(Path(path).read_text(encoding='utf8'))
+                if not isinstance(recipe,dict): raise ValueError('绘图方案格式无效')
                 if recipe.get('project')!=self.cat.uid: return self.warn('请先打开对应项目')
-                if len(recipe.get('layers',recipe.get('ids',[])))>self.max_layers:
+                layers=recipe.get('layers',recipe.get('ids',[]))
+                if isinstance(layers,list) and len(layers)>self.max_layers:
                     return self.warn(f'方案超过 {self.max_layers} 层，请先在“编辑 → 首选项”调高上限。')
                 self.cfg,self.layers=self.recipe_content(recipe)
                 self.guides.reload()
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])
-                for k,boxes in self.ranges.items():
-                    for b,v in zip(boxes,(self.cfg[k+'r'] or ',').split(',')): b.setText(v)
+                self.sync_ranges()
                 if self.tree.currentItem() and self.tree.currentItem().data(0,BIN):
                     self.tree.setCurrentItem(self.nodes[self.cat.root])
                 self.mode.setValue(1)
@@ -228,8 +240,9 @@ class Recipes:
             self.current_recipe=new
             self.title()
         node=self.recipe_items.pop(old,None)
-        if node: node.parent().removeChild(node)
+        if node and node.parent(): node.parent().removeChild(node)
         self.show_recipes(True)
         if self.search.text(): self.search.clear()
+        if new not in self.recipe_items: return
         self.tree.setCurrentItem(self.recipe_items[new])
         self.tree.scrollToItem(self.recipe_items[new])

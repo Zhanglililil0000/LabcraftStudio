@@ -1,4 +1,6 @@
+import math
 import numpy as np
+from .legend import legend_position
 from .spectra import read
 from matplotlib.figure import Figure
 
@@ -16,6 +18,7 @@ def axis(cfg,k):
 def limits(cfg,k):
     if cfg[k+'r']:
         lo,hi=map(float,cfg[k+'r'].split(','))
+        if not (math.isfinite(lo) and math.isfinite(hi)): raise ValueError('范围需要有限数值')
         if not lo<hi: raise ValueError('范围需要下限小于上限')
         return lo,hi
 
@@ -37,12 +40,26 @@ def transform_x(x,layer):
     return 1e7/excitation-wave
 
 
+STYLES=('-', '--', ':', '-.')
+
+
+def line_style(layer):
+    style=layer.get('style')
+    return style if style in STYLES else '-'
+
+
+def check_columns(layer,count):
+    if not (0<=layer['x']<count and 0<=layer['y']<count):
+        raise ValueError('光谱列号超出范围，请重新选择 X、Y 列')
+
+
 def curves(paths,cfg):
     for i,(name,a,layer) in enumerate(paths):
+        check_columns(layer,a.shape[1])
         xx,yy=transform_x(a[:,layer['x']],layer),a[:,layer['y']]
         yy=yy*float(cfg['scale'])+float(cfg['offset'])
         yy=yy*float(layer['scale'])+float(layer['offset'])
-        yield name,xx,yy,layer['color'],layer['style'],layer['width'],layer.get('side','left')
+        yield name,xx,yy,layer['color'],line_style(layer),layer['width'],layer.get('side','left')
 
 def shared_bounds(data,cfg,vertical):
     # Resolve the shared scale once for both the canvas and export.
@@ -170,16 +187,20 @@ def render(path,data,cfg,n):
             divider.set_linewidth(2.2)
             divider.set_color('#243c50')
             divider.set_zorder(10)
-        handles=[]
+        shown=[]
         for name,x,y,c,style,width,side in group:
             target=right if side=='right' else ax
             label=name+(' [R]' if side=='right' else ' [L]') if len(sides)>1 and 'legend_fields' not in cfg else name
-            handles.extend(target.plot(x,y,style,lw=float(width),color=c,label=label))
-        shown=[(h,h.get_label()) for h,entry in zip(handles,group) if entry[0]]
+            handle,=target.plot(x,y,style,lw=float(width),color=c,label=label)
+            if name: shown.append((handle,label))
         header=cfg.get('legend_header','').strip()
         if (shown or header) and cfg.get('legend_show',True):
-            legend=right.legend([h for h,_ in shown],[label for _,label in shown],frameon=False,
-                         title=header or None,loc=cfg.get('legend_position','upper left'))
+            # Matplotlib 3.8 and 3.9 filter even explicit labels starting with "_".
+            labels=[label for _,label in shown]
+            legend=right.legend([h for h,_ in shown],[s if not s.startswith('_') else ' '+s for s in labels],
+                                frameon=False,title=header or None,loc=legend_position(cfg))
+            for text,label in zip(legend.get_texts(),labels):
+                text.set_text(label)
             legend.get_title().set_fontweight('bold')
             legend.get_title().set_parse_math(False)
         # Resolve pending limits before freezing them for guide annotations.
@@ -202,5 +223,10 @@ def render(path,data,cfg,n):
                 ax.text(x,y,format(g['value'],'.9g'),color=g['color'],clip_on=True,fontsize=sizes['guide'],
                         transform=ax.get_xaxis_transform() if guide_x else ax.get_yaxis_transform(),
                         backgroundcolor='white',ha='center',va='center')
-    with open(path,'xb') as f:
-        fig.savefig(f,format=path.suffix[1:],dpi=300)
+    stream=open(path,'xb')
+    try:
+        with stream as f:
+            fig.savefig(f,format=path.suffix[1:],dpi=300)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise

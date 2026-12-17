@@ -16,6 +16,7 @@ class Note(QGraphicsTextItem):
     """Use fractions of the plot rectangle so notes survive zoom and export."""
     def __init__(self,plot,panel,index,data):
         super().__init__(plot.vb)
+        self.before=None
         self.view=plot.vb
         self.panel=panel
         self.index=index
@@ -55,7 +56,7 @@ class Note(QGraphicsTextItem):
         event.accept()
 
     def mouseReleaseEvent(self,event):
-        if self.before[0]!=self.panel.host.cfg:
+        if self.before is not None and self.before[0]!=self.panel.host.cfg:
             self.panel.host.remember('移动说明文本',self.before)
         self.before=None
         event.accept()
@@ -214,7 +215,7 @@ class Guides(QWidget):
 
     @staticmethod
     def caption(g):
-        if g['axis']=='text': return f"文本 · 图 {g['panel']+1}   "+g['text'].splitlines()[0]
+        if g['axis']=='text': return f"文本 · 图 {g['panel']+1}   "+next(iter(g['text'].splitlines()),'')
         return ('竖线   X = ' if g['axis']=='x' else '横线   Y = ')+str(g['value'])
 
     def select(self,i):
@@ -288,6 +289,7 @@ class Guides(QWidget):
     @editing('辅助线')
     def pick(self):
         i=self.list.currentRow()
+        if i<0: return
         color=QColorDialog.getColor(QColor(self.items[i]['color']),self)
         if color.isValid():
             self.items[i]['color']=color.name()
@@ -311,8 +313,12 @@ class Guides(QWidget):
 
     def clear_notes(self):
         for note in self.notes:
-            note.view.sigResized.disconnect(note.reposition)
-            note.scene().removeItem(note)
+            try: note.view.sigResized.disconnect(note.reposition)
+            except (RuntimeError,TypeError): pass
+            try:
+                scene=note.scene()
+                if scene is not None: scene.removeItem(note)
+            except RuntimeError: pass
         self.notes.clear()
 
     def paint_lines(self):

@@ -172,6 +172,7 @@ class Browser(QWidget):
         self.gallery.setFocus()
 
     def locate(self,key):
+        if key not in self.host.items: return
         parent=self.host.items[key].parent()
         self.host.tree.setCurrentItem(parent)
         parent.setExpanded(True)
@@ -210,7 +211,10 @@ class Browser(QWidget):
             menu.addSeparator()
             menu.addAction('进入分析模式',lambda:self.analyze(key))
         self.host.preview_actions(menu,node,[i.data(Qt.UserRole) for i in self.gallery.selectedItems()])
-        menu.exec(self.gallery.viewport().mapToGlobal(pos))
+        try:
+            menu.exec(self.gallery.viewport().mapToGlobal(pos))
+        finally:
+            menu.deleteLater()
 
     def update_title(self):
         total=len(self.entries)
@@ -342,7 +346,7 @@ class Browsing:
         if deleted=='bin':
             self.browser.folder('项目回收站',[(k,self.cat.root/k) for k in self.bin_items])
         elif deleted:
-            self.browser.file(self.cat.root/deleted,'回收站 · '+self.recycled[deleted])
+            self.browser.file(self.cat.root/deleted,'回收站 · '+self.recycled.get(deleted,deleted))
         elif key:
             self.browser.file(self.cat.root/key,key)
         else:

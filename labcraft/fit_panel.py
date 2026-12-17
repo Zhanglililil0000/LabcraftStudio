@@ -54,7 +54,10 @@ def library(parent):
     button = QPushButton("打开 IPF 所在目录")
     button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(models.SOURCE.parent))))
     layout.addWidget(button)
-    dialog.exec()
+    try:
+        dialog.exec()
+    finally:
+        dialog.deleteLater()
 
 
 def table(editable=False):
@@ -155,7 +158,7 @@ class ParameterDialog(QDialog):
 
     def raw_changed(self):
         raw=self.raw.toPlainText()
-        if raw.strip().lower().startswith("global fit results"):
+        if raw.strip().lstrip("\ufeff").lstrip().lower().startswith("global fit results"):
             try:
                 index=self.function.findData(global_model(raw))
             except ValueError:
@@ -169,8 +172,9 @@ class ParameterDialog(QDialog):
     def select_model(self):
         if not hasattr(self,"raw"):
             old=models.parameters(self.count.value(),self.model)
-            for i in range(self.grid.rowCount()):
-                self.drafts[old[i]]=[self.grid.item(i,j).text() for j in (1,2)]
+            for i,label in enumerate(old[:self.grid.rowCount()]):
+                cells=[self.grid.item(i,j) for j in (1,2)]
+                self.drafts[label]=[cell.text() if cell is not None else "" for cell in cells]
         if self.name.text()==models.TITLES.get(self.model,"Lorentzian"):
             self.name.setText(models.TITLES.get(self.function.currentData(),"Lorentzian"))
         self.model=self.function.currentData()
@@ -184,7 +188,8 @@ class ParameterDialog(QDialog):
         populate(self.grid,names)
         for i,label in enumerate(names):
             for j,value in enumerate(self.drafts.get(label,()),1):
-                self.grid.item(i,j).setText(value)
+                cell=self.grid.item(i,j)
+                if cell is not None: cell.setText(value)
 
     def preview(self):
         self.imported = None
@@ -196,7 +201,7 @@ class ParameterDialog(QDialog):
         self.grid.setRowCount(0)
         try:
             raw = self.raw.toPlainText()
-            if raw.strip().lower().startswith("global fit results"):
+            if raw.strip().lstrip("\ufeff").lstrip().lower().startswith("global fit results"):
                 self.run = parse_global(raw,self.model)
                 self.prepare_mapping()
                 return
@@ -309,10 +314,15 @@ class ParameterDialog(QDialog):
             if not name or x == y or min(x, y) < 0:
                 raise ValueError("请填写名称并选择不同的 X、Y 列")
             values, errors = [], []
+            if self.grid.rowCount()!=len(models.parameters(self.count.value(),self.model)):
+                raise ValueError("参数行数与峰数不符，请检查参数表")
             for i in range(self.grid.rowCount()):
                 try:
-                    values.append(float(self.grid.item(i, 1).text()))
-                    raw = self.grid.item(i, 2).text().strip()
+                    value,error = self.grid.item(i,1),self.grid.item(i,2)
+                    if value is None or error is None:
+                        raise ValueError
+                    values.append(float(value.text()))
+                    raw = error.text().strip()
                     errors.append(float(raw) if raw else None)
                 except ValueError:
                     raise ValueError(f"K{i} 请检查参数值和误差格式") from None
@@ -407,7 +417,15 @@ class FitPanel(QWidget):
             self.component.addItem("非共振",0)
             model=record["model"]
             function=model.split("@")[0]
-            count=models.peak_count(record["values"],model)
+            try:
+                count=models.peak_count(record["values"],model)
+            except ValueError as exc:
+                self.title.setText(str(exc))
+                self.grid.setRowCount(0)
+                self.component.clear()
+                self.add.setEnabled(False)
+                self.export.setEnabled(False)
+                return
             for i in range(1,1+count):
                 self.component.addItem(f"峰 {i}",i)
                 self.component.setItemData(i+1,f"{record['values'][3+(i-1)*models.stride(model)]} cm⁻¹",Qt.ToolTipRole)
@@ -446,7 +464,7 @@ class FitPanel(QWidget):
                     self.records.setCurrentIndex(i)
         except sqlite3.IntegrityError:
             self.host.warn("该光谱已有同名记录")
-        except sqlite3.Error as exc:
+        except (ValueError, sqlite3.Error) as exc:
             self.host.warn(exc)
 
     def show_raw(self, row, column):
@@ -462,7 +480,10 @@ class FitPanel(QWidget):
             if "summary" in record:
                 layout.addWidget(QLabel(record["summary"]))
             layout.addWidget(text)
-            dialog.exec()
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
 
     def source(self):
         if [r["id"] for r in self.host.selected()] != [self.key]:
@@ -475,21 +496,24 @@ class FitPanel(QWidget):
             labels, data = self.source()
             key = self.key
             dialog = ParameterDialog(self, labels, data, importing=importing)
-            if importing:
-                dialog.name.setText(f"Igor · {self.records.count()+1}")
-            if not dialog.exec():
-                return
-            if self.key != key:
-                raise ValueError("光谱选择已变化")
-            if getattr(dialog,"run",None):
-                self.host.cat.save_global(dialog.name.text().strip(),dialog.run,dialog.bound)
+            try:
+                if importing:
+                    dialog.name.setText(f"Igor · {self.records.count()+1}")
+                if not dialog.exec():
+                    return
+                if self.key != key:
+                    raise ValueError("光谱选择已变化")
+                if getattr(dialog,"run",None):
+                    self.host.cat.save_global(dialog.name.text().strip(),dialog.run,dialog.bound)
+                    self.refresh(self.host.selected())
+                    self.records.setCurrentIndex(self.records.count()-1)
+                    return
+                models.check(self.source()[1], dialog.record)
+                self.host.cat.save_fit(key, dialog.record)
                 self.refresh(self.host.selected())
                 self.records.setCurrentIndex(self.records.count()-1)
-                return
-            models.check(self.source()[1], dialog.record)
-            self.host.cat.save_fit(key, dialog.record)
-            self.refresh(self.host.selected())
-            self.records.setCurrentIndex(self.records.count()-1)
+            finally:
+                dialog.deleteLater()
         except (ValueError, OSError, KeyError, sqlite3.Error) as exc:
             self.host.warn(exc)
 
@@ -497,10 +521,15 @@ class FitPanel(QWidget):
         from .fit_export import ExportDialog
         try:
             record=self.records.currentData()
+            if not record: return
             _,data=self.source()
             models.check(data,record)
-            ExportDialog(self,record,data[:,record["x"]],self.component.currentData(),
-                         self.host.cat.root/self.key).exec()
+            dialog=ExportDialog(self,record,data[:,record["x"]],self.component.currentData(),
+                                self.host.cat.root/self.key)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
         except (ValueError,OSError,KeyError) as exc:
             self.host.warn(exc)
 
@@ -508,6 +537,7 @@ class FitPanel(QWidget):
     def add_layer(self):
         w = self.host
         record = self.records.currentData()
+        if not record: return
         if len(w.layers) >= w.max_layers:
             return w.warn("已达到图层上限")
         try:

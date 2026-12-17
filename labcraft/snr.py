@@ -63,6 +63,16 @@ def measure(x, y, signal, noise, baseline=0, negative=False):
     return result, line, corrected
 
 
+def baseline_index(saved):
+    index = saved.get("baseline",0)
+    return index if isinstance(index,int) and 0<=index<len(BASELINES) else 0
+
+
+def valid_interval(pair):
+    return (isinstance(pair,(list,tuple)) and len(pair)==2
+            and all(isinstance(x,(int,float)) and np.isfinite(x) for x in pair))
+
+
 def summary(r):
     return (f"峰高 {r['peak']:.6g}   ·   峰位 {r['position']:.7g}\n"
             f"噪声 σ {r['sigma']:.6g}   ·   基线值 {r['reference']:.6g}\n"
@@ -86,7 +96,7 @@ class SNRDialog(QDialog):
         row = QHBoxLayout()
         self.baseline = QComboBox()
         self.baseline.addItems(BASELINES)
-        self.baseline.setCurrentIndex(saved.get("baseline",0))
+        self.baseline.setCurrentIndex(baseline_index(saved))
         self.direction = QComboBox()
         self.direction.addItems(["正峰","负峰"])
         self.direction.setCurrentIndex(int(saved.get("negative",False)))
@@ -109,13 +119,17 @@ class SNRDialog(QDialog):
         grid = QGridLayout()
         layout.addLayout(grid)
         self.second = QCheckBox("噪声区 2")
-        self.second.setChecked(len(saved.get("noise",[]))==2)
+        noise = saved.get("noise")
+        if not isinstance(noise,(list,tuple)) or len(noise) not in (1,2) or not all(map(valid_interval,noise)):
+            noise = [[lo,lo+.1*span]]
+        self.second.setChecked(len(noise)==2)
         self.regions = []
         self.fields = []
-        noise = list(saved.get("noise",[[lo,lo+.1*span]]))
+        noise = list(noise)
         if len(noise)==1:
             noise.append([hi-.1*span,hi])
-        intervals = [saved.get("signal",[lo+.12*span,hi]),*noise]
+        signal = saved.get("signal")
+        intervals = [signal if valid_interval(signal) else [lo+.12*span,hi],*noise]
         for i,pair in enumerate(intervals):
             color = "#1176ae" if i==0 else "#c06b16"
             brush = pg.mkColor(color)
@@ -272,7 +286,7 @@ class SNRPanel(QWidget):
                 self.details.setText("原始数据已变化，请重新选择区间。")
                 return
             self.saved=r
-            self.score.setText(f"SNR  {r['snr']:.6g}  ·  {BASELINES[r['baseline']]}")
+            self.score.setText(f"SNR  {r['snr']:.6g}  ·  {BASELINES[baseline_index(r)]}")
             self.details.setText(summary(r))
             return
 
@@ -281,9 +295,12 @@ class SNRPanel(QWidget):
             cat=self.host.cat
             key=self.key
             dialog=SNRDialog(self,key,self.labels,self.data,*(b.currentIndex() for b in self.columns),self.saved)
-            if not dialog.exec():
-                return
-            r=dialog.result_data
+            try:
+                if not dialog.exec():
+                    return
+                r=dialog.result_data
+            finally:
+                dialog.deleteLater()
             if key!=self.key or cat!=self.host.cat or key not in cat.files:
                 raise ValueError("当前光谱已变化，请重新选择")
             _,data=read(cat.path(cat.files[key]))

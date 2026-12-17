@@ -5,10 +5,11 @@ from PySide6.QtCore import QObject, Signal, QRunnable, QPointF
 from PySide6.QtGui import QImage,QPainter,QPen,QColor,QPolygonF
 
 def read(path):
-    return parse(path,path.stat().st_mtime_ns)
+    st=path.stat()
+    return parse(path,st.st_mtime_ns,st.st_size)
 
 @lru_cache(96)
-def parse(path,stamp):
+def parse(path,stamp,size):
     try: text=path.read_text(encoding='utf-8-sig')
     except UnicodeError: text=path.read_text(encoding='gb18030',errors='replace')
     return decode_table(text)[:2]
@@ -54,6 +55,7 @@ class Thumb(QRunnable):
         try:
             a=read(path)[1][:,:2]
             a=a[np.isfinite(a).all(axis=1)]
+            if not len(a): raise ValueError('没有有效数据点')
             a=(a-a.min(axis=0))/np.maximum(np.ptp(a,axis=0),1e-30)
             points=QPolygonF([QPointF(10+300*x,168-155*y) for x,y in a[::max(1,len(a)//1200)]])
             painter=QPainter(image)

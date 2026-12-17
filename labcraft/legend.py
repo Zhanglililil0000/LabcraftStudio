@@ -16,6 +16,16 @@ POSITIONS={'upper left':(12,12),'upper right':(-12,12),
 SEPARATORS=[' · ',' | ',' / ','  ']
 
 
+def legend_position(cfg):
+    position=cfg.get('legend_position')
+    return position if isinstance(position,str) and position in POSITIONS else 'upper left'
+
+
+def legend_separator(cfg):
+    separator=cfg.get('legend_separator')
+    return separator if separator in SEPARATORS else SEPARATORS[0]
+
+
 def format_label(cfg,values,legacy):
     if 'legend_fields' not in cfg: return legacy
     parts=[]
@@ -23,7 +33,7 @@ def format_label(cfg,values,legacy):
         value=str(values.get(key) or '').strip()
         if value and key in FIELDS:
             parts.append(f'{FIELDS[key]} {value}' if cfg.get('legend_prefix') else value)
-    return cfg.get('legend_separator',SEPARATORS[0]).join(parts)
+    return legend_separator(cfg).join(parts)
 
 
 class LegendPanel(QScrollArea):
@@ -79,8 +89,8 @@ class LegendPanel(QScrollArea):
         for box in widgets: box.blockSignals(True)
         self.enabled.setChecked(cfg.get('legend_show',True))
         self.prefix.setChecked(cfg.get('legend_prefix',False))
-        self.position.setCurrentIndex(list(POSITIONS).index(cfg.get('legend_position','upper left')))
-        self.separator.setCurrentIndex(SEPARATORS.index(cfg.get('legend_separator',SEPARATORS[0])))
+        self.position.setCurrentIndex(list(POSITIONS).index(legend_position(cfg)))
+        self.separator.setCurrentIndex(SEPARATORS.index(legend_separator(cfg)))
         for k,box in self.checks.items():
             box.setChecked(k in cfg.get('legend_fields',DEFAULT))
         for box in widgets: box.blockSignals(False)

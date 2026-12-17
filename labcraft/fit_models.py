@@ -77,6 +77,7 @@ def validate(values,model=MODEL):
 
 
 def response(x, values, component=None, model=MODEL, *, helper=False):
+    x = np.asarray(x, dtype=float)
     w = validate(values,model)
     peaks=w[2:].reshape(-1,stride(model))
     if component is not None and not 0 <= component <= len(peaks):
@@ -107,11 +108,15 @@ def check(data, record):
     if record["model"] not in SOURCES:
         raise ValueError("无法识别拟合模型版本")
     x, y = record["x"], record["y"]
-    if max(x, y) >= data.shape[1] or fingerprint(data, x, y) != record["digest"]:
+    if min(x, y) < 0 or max(x, y) >= data.shape[1] or fingerprint(data, x, y) != record["digest"]:
         raise ValueError("原始光谱数据已变化，请核对后另存参数")
 
 
 def derived(data, record, output, component=None):
+    if output not in (*OUTPUTS, "残差"):
+        raise ValueError("无法识别拟合输出")
+    if output == "残差" and component is not None:
+        raise ValueError("只有总谱可以计算残差")
     check(data, record)
     x, y = record["x"], record["y"]
     z = response(data[:, x], record["values"],component,record["model"],helper=output in ("实部","虚部"))

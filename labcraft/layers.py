@@ -1,5 +1,6 @@
 from .history import editing
-import json
+from .catalog import parse_meta
+import math
 from pathlib import Path
 from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt,Signal,QSize
@@ -315,15 +316,22 @@ class Layers:
         buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(reset)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
-        if not dialog.exec():
-            if previous is None: self.cfg.pop('fonts',None)
-            else: self.cfg['fonts']=previous
-            self.draw()
+        try:
+            if not dialog.exec():
+                if previous is None: self.cfg.pop('fonts',None)
+                else: self.cfg['fonts']=previous
+                self.draw()
+        finally:
+            dialog.deleteLater()
+
+    def sync_ranges(self):
+        for k,(low,high) in self.ranges.items():
+            lo,_,hi=(self.cfg.get(k+'r') or '').partition(',')
+            low.setText(lo)
+            high.setText(hi)
 
     def edit_ranges(self):
-        for k,pair in self.ranges.items():
-            for field,value in zip(pair,(self.cfg[k+'r'] or ',').split(',')):
-                field.setText(value)
+        self.sync_ranges()
         self.range_error.setText('上下限同时留空时自动调整')
         self.range_dialog.exec()
 
@@ -349,7 +357,12 @@ class Layers:
         self.draw()
 
     def drop_layers(self,paths):
-        self.add_layers([p.relative_to(self.cat.root).as_posix() for p in paths])
+        if not self.cat: return
+        try:
+            keys=[p.resolve().relative_to(self.cat.root).as_posix() for p in paths]
+        except (ValueError,OSError,RuntimeError):
+            return self.statusBar().showMessage('请拖入当前项目内的光谱')
+        self.add_layers(keys)
 
     def add_selected(self):
         self.add_layers([r['id'] for r in self.selected()])
@@ -511,15 +524,17 @@ class Layers:
             self.x_conversion.setText('横坐标变换 · '+caption.get(mode,'未知')+'…')
             self.color.setStyleSheet('background:'+layer['color']+';border:1px solid #adbfcb;border-radius:4px')
             self.sideBox.setCurrentIndex(int(layer.get("side")=="right"))
-            self.styleBox.setCurrentIndex(['-','--',':','-.'].index(layer['style']))
+            self.styleBox.setCurrentIndex(pl.STYLES.index(pl.line_style(layer)))
             self.widthBox.setValue(layer['width'])
             for k,b in self.transform.items(): b.setText(str(layer[k]))
             labels=read(self.cat.path(self.cat.files[layer['id']]))[0]
             for k,b in [('x',self.x),('y',self.y)]:
                 b.setEnabled('fit' not in layer)
                 b.addItems(labels)
-                b.setCurrentIndex(layer[k])
-            if 'fit' in layer:
+                b.setCurrentIndex(layer[k] if 0<=layer[k]<len(labels) else -1)
+            if min(self.x.currentIndex(),self.y.currentIndex())<0:
+                self.statusBar().showMessage('光谱列号超出范围，请重新选择 X、Y 列')
+            elif 'fit' in layer:
                 self.y.setItemText(layer['y'],layer['output'])
         except Exception as exc:
             self.editor.setEnabled(False)
@@ -538,8 +553,10 @@ class Layers:
         i=self.stack.currentRow()
         if i<0 or not self.finish_meta(): return
         layer=self.layers[i]
+        if not self.cat or layer['id'] not in self.cat.files:
+            return self.warn('找不到图层对应的光谱，请刷新项目')
         row=self.cat.files[layer['id']]
-        meta=json.loads(row['meta'])
+        meta=parse_meta(row['meta'])
         dialog=QDialog(self)
         dialog.setWindowTitle('横坐标变换')
         form=QFormLayout(dialog)
@@ -558,29 +575,34 @@ class Layers:
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
-        while dialog.exec():
-            mode=modes[choice.currentIndex()]
-            settings={'x_mode':mode}
-            try:
-                if mode=='raman':
-                    settings['laser_nm']=float(laser.text().strip().lower().removesuffix('nm'))
-                pl.transform_x(read(self.cat.path(row))[1][:,layer['x']],settings)
-            except (ValueError,OSError) as exc:
-                QMessageBox.warning(self,'请检查波长或 X 列',str(exc))
-                continue
-            if mode==layer.get('x_mode','raw') and settings.get('laser_nm')==layer.get('laser_nm'):
+        try:
+            while dialog.exec():
+                mode=modes[choice.currentIndex()]
+                settings={'x_mode':mode}
+                try:
+                    if mode=='raman':
+                        settings['laser_nm']=float(laser.text().strip().lower().removesuffix('nm'))
+                    array=read(self.cat.path(row))[1]
+                    pl.check_columns(layer,array.shape[1])
+                    pl.transform_x(array[:,layer['x']],settings)
+                except (ValueError,OSError) as exc:
+                    QMessageBox.warning(self,'请检查波长或 X 列',str(exc))
+                    continue
+                if mode==layer.get('x_mode','raw') and settings.get('laser_nm')==layer.get('laser_nm'):
+                    return
+                if not any(l.get('x_mode','raw')!='raw' for l in self.layers):
+                    self.cfg['original_axis']=[self.cfg['x'],self.cfg['xu'],self.cfg['xr']]
+                layer.pop('laser_nm',None)
+                layer.update(settings)
+                active={l.get('x_mode','raw') for l in self.layers}-{ 'raw' }
+                if active:
+                    title='Raman shift' if active=={'raman'} else 'Wavenumber'
+                    if len(active)>1: title='Raman shift / Wavenumber'
+                    self.set_x_display(title,'cm⁻¹','')
+                self.render_layers(i)
                 return
-            if not any(l.get('x_mode','raw')!='raw' for l in self.layers):
-                self.cfg['original_axis']=[self.cfg['x'],self.cfg['xu'],self.cfg['xr']]
-            layer.pop('laser_nm',None)
-            layer.update(settings)
-            active={l.get('x_mode','raw') for l in self.layers}-{ 'raw' }
-            if active:
-                title='Raman shift' if active=={'raman'} else 'Wavenumber'
-                if len(active)>1: title='Raman shift / Wavenumber'
-                self.set_x_display(title,'cm⁻¹','')
-            self.render_layers(i)
-            return
+        finally:
+            dialog.deleteLater()
 
     @editing('左右轴')
     def set_side(self,index):
@@ -608,20 +630,23 @@ class Layers:
         if i not in self.curve_items: return
         layer=self.layers[i]
         styles=dict(zip(['-','--',':','-.'],[Qt.SolidLine,Qt.DashLine,Qt.DotLine,Qt.DashDotLine]))
-        self.curve_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[layer['style']]))
+        self.curve_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[pl.line_style(layer)]))
         if i in self.residual_items:
-            self.residual_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[layer['style']]))
+            self.residual_items[i].setPen(pg.mkPen(layer['color'],width=layer['width'],style=styles[pl.line_style(layer)]))
 
     @editing('图层样式')
     def set_style(self):
         i=self.stack.currentRow()
         if self.updating or i<0: return
+        if min(self.x.currentIndex(),self.y.currentIndex())<0: return
         try: values={k:float(b.text()) for k,b in self.transform.items()}
         except ValueError: return self.statusBar().showMessage('倍率和偏移需要数字')
+        if not all(map(math.isfinite,values.values())):
+            return self.statusBar().showMessage('倍率和偏移需要有限数值')
         data_changed=self.layers[i]['x']!=self.x.currentIndex() or any(self.layers[i][k]!=v for k,v in values.items())
         changed=self.layers[i]['y']!=self.y.currentIndex()
         self.layers[i].update(values,x=self.x.currentIndex(),y=self.y.currentIndex(),
-                              style=['-','--',':','-.'][self.styleBox.currentIndex()],width=self.widthBox.value())
+                              style=pl.STYLES[self.styleBox.currentIndex()],width=self.widthBox.value())
         if changed: self.render_layers(i)
         elif data_changed: self.draw()
         else: self.update_pen(i)
