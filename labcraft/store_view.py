@@ -2,7 +2,8 @@
 import json
 import os
 import sqlite3
-from contextlib import contextmanager
+import stat
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from pathlib import Path
 
@@ -106,9 +107,14 @@ class Store:
         for key, old in self.docs.items():
             uid = old['dataset_id']
             records = fits.get(uid,[])
+            groups = {}
+            for r in records:
+                if 'run' not in r: continue
+                if not isinstance(r['run'],str) or r['run'] not in runs:
+                    raise ValueError('缺少全局拟合定义 ' + str(r['run']))
+                groups[r['run']] = runs[r['run']]
             obj = dict(old,metadata=json.loads(meta[os.path.normcase(key)]),
-                       fit_results=records,snr_results=snr.get(uid,[]),
-                       global_runs={r['run']:runs[r['run']] for r in records if 'run' in r})
+                       fit_results=records,snr_results=snr.get(uid,[]),global_runs=groups)
             if obj == old:
                 continue
             path = st.checked(self.root,self.root/key)
@@ -131,9 +137,12 @@ class Store:
             for key, obj in pending.items():
                 path = st.checked(self.root,st.side(self.root/key))
                 written[key] = st.atomic(path,obj,self.raw[key])
-        except Exception:
+        except Exception as exc:
             for key, data in written.items():
-                self.raw[key] = st.atomic(st.side(self.root/key),self.docs[key],data)
+                try:
+                    self.raw[key] = st.atomic(st.side(self.root/key),self.docs[key],data)
+                except Exception as rollback:
+                    exc.add_note(f'回滚失败 {key} · {rollback}')
             raise
         for key,data in written.items():
             if key in self.stamps:
@@ -188,18 +197,24 @@ class Store:
                     path=folder/name
                     if name.lower().endswith('.labmeta.json'):
                         sides.add(path)
-                    if not hidden and path.suffix.lower() in FORMATS and not path.is_symlink() and path.is_file():
-                        key=path.relative_to(self.root).as_posix()
-                        assets[key]=kind(path)
-                        stamps[key]=(path.stat().st_mtime_ns,path.stat().st_size)
-                        continue
-                    if path.suffix.lower() not in self.extensions or path.is_symlink():
+                    asset=not hidden and path.suffix.lower() in FORMATS
+                    if not asset and path.suffix.lower() not in self.extensions:
                         continue
                     key=path.relative_to(self.root).as_posix()
+                    try:
+                        info=path.stat(follow_symlinks=False)
+                    except OSError as exc:
+                        errors.append(f'{key} · {exc}')
+                        continue
+                    if not stat.S_ISREG(info.st_mode): continue
+                    if not hidden:
+                        stamps[key]=(info.st_mtime_ns,info.st_size)
+                    if asset:
+                        assets[key]=kind(path)
+                        continue
                     candidates.setdefault(st.side(path),[]).append(key)
                     if not hidden:
                         files[key]=dict(id=key,name=name,meta='{}')
-                        stamps[key]=(path.stat().st_mtime_ns,path.stat().st_size)
             docs,raws,missing={},{},{}
             for side,keys in candidates.items():
                 key=keys[0]
@@ -225,7 +240,7 @@ class Store:
             for keys in self.conflicts.values():
                 errors.append('重复 UUID '+str(keys))
                 for key in keys:
-                    docs.pop(key)
+                    docs.pop(key,None)
             for orphan in sides-candidates.keys():
                 try:
                     fingerprint=st.decode(st.checked(self.root,orphan).read_bytes())['data_integrity']['sha256']
@@ -239,10 +254,14 @@ class Store:
                     files[key]['meta']=json.dumps(obj['metadata'],ensure_ascii=False)
                     files[key]['dataset_id']=obj['dataset_id']
                     if obj['fit_results'] or obj['snr_results']:
-                        current=st.integrity(self.root/key,obj['metadata'])['numeric']
-                        for ident,version in obj['versions'].items():
-                            if version.get('numeric') and version['numeric']!=current:
-                                errors.append(f'{key} 数据版本变化，需复核 {ident}')
+                        try:
+                            current=st.integrity(self.root/key,obj['metadata'])['numeric']
+                        except OSError as exc:
+                            errors.append(f'{key} · {exc}')
+                        else:
+                            for ident,version in obj['versions'].items():
+                                if version.get('numeric') and version['numeric']!=current:
+                                    errors.append(f'{key} 数据版本变化，需复核 {ident}')
                 for r in obj['fit_results']:
                     if 'run' in r:
                         groups.setdefault(r['run'],set()).add(r['dataset'])
@@ -261,11 +280,11 @@ class Store:
             try:
                 index=st.checked(self.root,self.control/'index.sqlite')
                 temp=self.control/(st.uid()+'.tmp')
-                cache=sqlite3.connect(temp)
                 try:
-                    db.backup(cache)
+                    with closing(sqlite3.connect(temp)) as cache:
+                        db.backup(cache)
+                    temp.replace(index)
                 finally:
-                    cache.close()
-                temp.replace(index)
+                    temp.unlink(missing_ok=True)
             except (OSError,sqlite3.Error,ValueError) as exc:
                 errors.append('索引未更新 '+str(exc))

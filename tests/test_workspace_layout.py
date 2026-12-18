@@ -1,7 +1,17 @@
 import unittest
+from copy import deepcopy
 from labcraft import workspace as ws
 
 class Layout(unittest.TestCase):
+    def test_divide_failure(self):
+        root=ws.grid(1,2,['p'])
+        for _ in range(ws.MAX_DEPTH-1):
+            root=ws.split('vertical',[root,ws.leaf()])
+        ws.check(root)
+        before=deepcopy(root)
+        self.assertRaises(ValueError,ws.divide,root,'p','horizontal')
+        self.assertEqual(root,before)
+
     def test_grid(self):
         root=ws.grid(2,3,['p'])
         new=ws.divide(root,'p','vertical')

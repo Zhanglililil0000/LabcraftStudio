@@ -304,6 +304,11 @@ with TemporaryDirectory() as tmp:
         w.cfg["title"] = "unsaved"
         assert w.plot_changed() and w.save() is None
         assert w.open(root,{"name":"layer recovery"})
+        with patch("labcraft.workspace_export.ExportDialog") as dialog:
+            dialog.return_value.exec.side_effect = RuntimeError("export")
+            with raises(RuntimeError):
+                w.export_workspace()
+            dialog.return_value.deleteLater.assert_called_once()
         for malformed in (None,[],{},{"cfg":[]},{"cfg":None}):
             with np.testing.assert_raises_regex(ValueError,"绘图方案格式无效"):
                 w.recipe_content(malformed)
@@ -389,8 +394,10 @@ with TemporaryDirectory() as tmp:
             assert legend.layout.count() == 6 and legend.layout.itemAt(0,1) is legend.heading
             assert legend.heading.text == "Comparison" and legend.heading.isVisible()
     finally:
-        with patch.object(w,"confirm_plot_exit",return_value=True):
+        with patch.object(w,"confirm_plot_exit",return_value=True), \
+                patch.object(app,"removeEventFilter",wraps=app.removeEventFilter) as remove:
             w.close()
+            remove.assert_any_call(w.board)
         app.processEvents()
 
 with patch("labcraft.history.QSettings") as settings:

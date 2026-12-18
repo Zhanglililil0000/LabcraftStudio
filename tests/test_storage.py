@@ -53,6 +53,66 @@ class Storage(unittest.TestCase):
             return db
         db.close()
 
+    def test_validate(self):
+        obj=st.dataset(self.path)
+        for key in obj:
+            incomplete=obj.copy()
+            del incomplete[key]
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                st.validate(incomplete)
+        for fit in (None,[],{}):
+            with self.assertRaisesRegex(ValueError,'拟合记录'):
+                st.validate(dict(obj,fit_results=[fit]))
+
+    def test_scan_errors(self):
+        note=self.root/'a.md'
+        other=self.root/'other.csv'
+        for path in (note,other): path.write_bytes(b'1,2')
+        cat=Catalog(self.root,{'name':'test'})
+        self.addCleanup(lambda:cat.db.close())
+        cat.save_snr(self.path.name,self.snr)
+        original=Path.stat
+        def stat(path,**kwargs):
+            if path in (note,other): raise PermissionError('stat failed')
+            return original(path,**kwargs)
+        with patch.object(Path,'stat',stat),patch.object(st,'integrity',side_effect=OSError('read failed')):
+            cat.scan()
+        self.assertIn(self.path.name,cat.docs)
+        self.assertNotIn(other.name,cat.files)
+        self.assertNotIn(note.name,cat.assets)
+        self.assertEqual(sum('stat failed' in e for e in cat.errors),2)
+        self.assertTrue(any('read failed' in e for e in cat.errors))
+        with patch.object(Path,'replace',side_effect=PermissionError('locked')):
+            cat.scan()
+        self.assertTrue(any('索引未更新' in e for e in cat.errors))
+        self.assertFalse(list(cat.control.glob('*.tmp')))
+        self.assertIn(other.name,cat.docs)
+        self.assertIn(note.name,cat.assets)
+
+    def test_publish_rollback(self):
+        paths=[self.path,self.root/'b.csv',self.root/'c.csv']
+        for path in paths[1:]: path.write_bytes(b'0,0')
+        cat=Catalog(self.root,{'name':'test'})
+        self.addCleanup(lambda:cat.db.close())
+        before=cat.raw.copy()
+        atomic=st.atomic
+        def write(path,obj,previous):
+            if path==st.side(paths[2]): raise OSError('publish')
+            if path==st.side(paths[0]) and not obj['metadata']: raise OSError('rollback')
+            return atomic(path,obj,previous)
+        with patch.object(st,'atomic',write),self.assertRaisesRegex(OSError,'publish') as err:
+            cat.publish({p.name:dict(cat.docs[p.name],metadata=self.meta) for p in paths})
+        self.assertIn('rollback',err.exception.__notes__[0])
+        self.assertEqual(st.side(paths[1]).read_bytes(),before[paths[1].name])
+
+    def test_missing_run(self):
+        cat=Catalog(self.root,{'name':'test'})
+        self.addCleanup(lambda:cat.db.close())
+        before=st.side(self.path).read_bytes()
+        with self.assertRaisesRegex(ValueError,'缺少全局拟合定义 missing'):
+            cat.save_fit(self.path.name,dict(self.fit,run='missing'))
+        self.assertEqual(st.side(self.path).read_bytes(),before)
+
     def test_folder_batch(self):
         a,b,dest=[self.root/name for name in ('空目录','实验','归档')]
         for p in (a,b,dest,dest/b.name): p.mkdir()
@@ -184,6 +244,7 @@ class Storage(unittest.TestCase):
         with patch('PySide6.QtWidgets.QMessageBox') as box:
             box.return_value.clickedButton.return_value=None
             self.assertIsNone(m.prepare(self.root,None))
+            box.return_value.deleteLater.assert_called_once()
         self.assertEqual(before,{p:p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
 
     def test_live_writer(self):

@@ -119,30 +119,45 @@ class Session(QObject):
         finally:
             if tmp is not None: tmp.unlink(missing_ok=True)
 
+    def save_copy(self,target):
+        out=target.open('xb')
+        try:
+            with out: out.write(self.content())
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        self.clean()
+        if self.path.exists(): self.load()
+
     def resolve_conflict(self):
         if self.flush(): return
         dlg=QMessageBox(self.board)
-        dlg.setWindowTitle('文档未保存')
-        dlg.setText(self.error)
         try:
-            import difflib
-            raw=self.path.read_bytes().decode('utf-8-sig')
-            dlg.setDetailedText('\n'.join(difflib.unified_diff(raw.splitlines(),
-                self.doc.toPlainText().splitlines(),'磁盘','编辑器',lineterm='')))
-        except (OSError,ValueError): pass
-        copy=dlg.addButton('另存副本',QMessageBox.ActionRole)
-        reload=dlg.addButton('放弃草稿并重载',QMessageBox.DestructiveRole)
-        dlg.setDefaultButton(dlg.addButton(QMessageBox.Cancel))
-        dlg.exec()
-        try:
+            dlg.setWindowTitle('文档未保存')
+            dlg.setText(self.error)
+            try:
+                import difflib
+                raw=self.path.read_bytes().decode('utf-8-sig')
+                dlg.setDetailedText('\n'.join(difflib.unified_diff(raw.splitlines(),
+                    self.doc.toPlainText().splitlines(),'磁盘','编辑器',lineterm='')))
+            except (OSError,ValueError): pass
+            copy=dlg.addButton('另存副本',QMessageBox.ActionRole)
+            reload=dlg.addButton('放弃草稿并重载',QMessageBox.DestructiveRole)
+            dlg.setDefaultButton(dlg.addButton(QMessageBox.Cancel))
+            dlg.exec()
             if dlg.clickedButton()==reload: self.load()
             elif dlg.clickedButton()==copy:
                 name=QFileDialog.getSaveFileName(self.board,'另存副本','','Markdown (*.md)')[0]
-                if name:
-                    with Path(name).open('xb') as out: out.write(self.content())
-                    self.clean()
-                    if self.path.exists(): self.load()
-        except (OSError,ValueError) as exc: self.board.host.warn(exc)
+                if name: self.save_copy(Path(name))
+        except (OSError,ValueError) as exc:
+            self.board.host.warn(exc)
+        finally:
+            dlg.deleteLater()
+
+
+def disconnect_panel(connections):
+    while connections:
+        QObject.disconnect(connections.pop())
 
 
 class MarkdownPanel(QWidget):
@@ -159,11 +174,9 @@ class MarkdownPanel(QWidget):
         self.mode.addItems(['阅读','编辑','分栏'])
         row.addWidget(self.mode)
         info=QLabel('未保存' if self.session.dirty else '已保存')
-        self.session.status.connect(info.setText)
         row.addWidget(info,1)
         save=QPushButton('处理' if self.session.error else '保存')
         save.clicked.connect(self.session.resolve_conflict)
-        self.session.status.connect(self.status_changed)
         self.save_button=save
         row.addWidget(save)
         if not preview: body.addLayout(row)
@@ -184,7 +197,12 @@ class MarkdownPanel(QWidget):
         split.addWidget(self.editor)
         split.addWidget(self.reader)
         self.mode.currentIndexChanged.connect(self.switch)
-        self.session.doc.contentsChanged.connect(self.update_preview)
+        connections=self.connections=[
+            self.session.status.connect(info.setText),
+            self.session.status.connect(self.status_changed),
+            self.session.doc.contentsChanged.connect(self.update_preview)]
+        # Keep the cleanup independent of the lifetime of the QWidget wrapper.
+        self.destroyed.connect(lambda:disconnect_panel(connections))
         self.mode.setCurrentIndex(['preview','edit','split'].index(view.get('mode','preview')))
         self.switch()
         cur=self.editor.textCursor()
@@ -192,8 +210,12 @@ class MarkdownPanel(QWidget):
         self.editor.setTextCursor(cur)
         QTimer.singleShot(0,self,lambda:self.reader.verticalScrollBar().setValue(view.get('scroll',0)))
 
+    def detach(self):
+        disconnect_panel(self.connections)
+
     def status_changed(self,_):
-        self.save_button.setText('处理' if self.session.error else '保存')
+        try: self.save_button.setText('处理' if self.session.error else '保存')
+        except RuntimeError: self.detach()
 
     def switch(self):
         self.editor.setVisible(self.mode.currentIndex()!=0)
@@ -201,7 +223,8 @@ class MarkdownPanel(QWidget):
         self.update_preview()
 
     def update_preview(self):
-        if self.mode.currentIndex()!=1:
+        try:
+            if self.mode.currentIndex()==1: return
             bar=self.reader.verticalScrollBar()
             old=bar.value()
             self.reader.document().missing.clear()
@@ -211,6 +234,8 @@ class MarkdownPanel(QWidget):
             if self.reader.document().missing:
                 self.board.host.statusBar().showMessage('笔记中有图片无法加载，请检查相对路径',6000)
             bar.setValue(old)
+        except RuntimeError:
+            self.detach()
 
     def view_state(self):
         return dict(mode=['preview','edit','split'][self.mode.currentIndex()],

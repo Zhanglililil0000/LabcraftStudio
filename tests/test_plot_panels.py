@@ -1,8 +1,10 @@
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QMimeData,QSettings,Qt,QPointF
+from PySide6.QtGui import QDropEvent
+from PySide6.QtWidgets import QApplication,QFileDialog
+from labcraft.panels import PANEL_MIME
 from labcraft.window import Window
 
 def exercise(fn):
@@ -25,7 +27,34 @@ def exercise(fn):
             with patch.object(w,'confirm_plot_exit',return_value=True): w.close()
             app.processEvents()
 
+def check_drop(w,root):
+    board=w.board
+    key=board.active
+    mime=QMimeData()
+    with patch.object(board,'exchange') as exchange:
+        for payload in (b'unknown',b'\xff'):
+            mime.setData(PANEL_MIME,payload)
+            event=QDropEvent(QPointF(),Qt.MoveAction,mime,Qt.LeftButton,Qt.NoModifier)
+            board.frames[key].dropEvent(event)
+            assert not event.isAccepted()
+        exchange.assert_not_called()
+    path=root/'PlotPlans'/'..'/'note.md'
+    (root/'note.md').write_bytes(b'notes')
+    with patch.object(QFileDialog,'getOpenFileName',return_value=(str(path),'')), \
+            patch.object(board,'replace') as replace:
+        board.pick(key)
+        replace.assert_called_once_with(key,dict(type='markdown',path='note.md',view={}))
+    with patch.object(w,'warn') as warn,patch.object(board,'open_asset') as opened:
+        board.drop(key,[root.parent/'outside.md',path])
+        warn.assert_called_once()
+        opened.assert_called_once_with('note.md')
+    with patch('labcraft.panels.QMessageBox') as box:
+        box.return_value.clickedButton.return_value=None
+        board.open_asset('note.md')
+        box.return_value.deleteLater.assert_called_once()
+
 def check(w,root):
+    check_drop(w,root)
     board=w.board
     a=board.active
     first=w.graph
