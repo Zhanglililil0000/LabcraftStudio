@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,QFormLayout
     QSplitter,QSplitterHandle,QToolButton,QVBoxLayout,QWidget)
 from . import workspace as ws
 from .assets import FORMATS,kind,resolve
+from .markdown_panel import MarkdownPanel
 
 PANEL_MIME='application/x-labcraft-panel'
 
@@ -92,10 +93,16 @@ class Frame(QFrame):
 
     def dropEvent(self,e):
         if e.mimeData().hasFormat(PANEL_MIME):
-            self.board.exchange(bytes(e.mimeData().data(PANEL_MIME)).decode(),self.key)
+            try: source=bytes(e.mimeData().data(PANEL_MIME)).decode()
+            except UnicodeDecodeError: return e.ignore()
+            if source not in self.board.frames: return e.ignore()
+            self.board.exchange(source,self.key)
         else:
             self.board.drop(self.key,[Path(u.toLocalFile()) for u in e.mimeData().urls()])
         e.acceptProposedAction()
+
+    def detach(self):
+        if isinstance(self.content,MarkdownPanel): self.content.detach()
 
 
 class Board(QScrollArea):
@@ -135,6 +142,7 @@ class Board(QScrollArea):
     def install(self,key,spec):
         frame=self.frames[key]
         if frame.content:
+            frame.detach()
             frame.content.hide()
             frame.content.setParent(None)
             frame.content.deleteLater()
@@ -278,6 +286,7 @@ class Board(QScrollArea):
         for k in list(self.frames):
             if k not in ids:
                 frame=self.frames.pop(k)
+                frame.detach()
                 frame.deleteLater()
         self.root=root
         for k in ws.keys(root):
@@ -403,10 +412,13 @@ class Board(QScrollArea):
         try:
             for key,spec in state['panels'].items(): self.add(key,spec)
         except Exception:
-            for f in self.frames.values(): f.deleteLater()
+            for f in self.frames.values():
+                f.detach()
+                f.deleteLater()
             self.frames=old
             self.prune_documents()
             raise
+        for f in old.values(): f.detach()
         self.root=deepcopy(state['layout'])
         self.active=state['active_panel']
         self.extended=state.get('extended',False)
@@ -419,7 +431,7 @@ class Board(QScrollArea):
         path=QFileDialog.getOpenFileName(self,'选择项目素材',str(self.host.cat.root),FILTER)[0]
         if not path: return
         try:
-            rel=Path(path).relative_to(self.host.cat.root).as_posix()
+            rel=Path(path).resolve().relative_to(self.host.cat.root).as_posix()
             resolve(self.host.cat.root,rel)
             category=kind(rel)
             if category==self.frames[key].spec['type']:
@@ -428,7 +440,7 @@ class Board(QScrollArea):
                 view={}
             self.unlinked.discard(rel)
             self.replace(key,dict(type=category,path=rel,view=view))
-        except (ValueError,OSError) as exc: self.host.warn(exc)
+        except (ValueError,OSError,RuntimeError) as exc: self.host.warn(exc)
 
     def open_asset(self,path):
         self.host.mode.setValue(1)
@@ -440,16 +452,19 @@ class Board(QScrollArea):
             return self.replace(self.active,spec)
         empty=next((k for k in ws.keys(self.root) if self.frames[k].spec['type']=='empty'),None)
         dlg=QMessageBox(self)
-        dlg.setWindowTitle('打开素材')
-        dlg.setText(Path(path).name)
-        new=dlg.addButton('使用空位' if empty else '向右拆分',QMessageBox.AcceptRole)
-        replace=dlg.addButton('替换当前',QMessageBox.DestructiveRole)
-        dlg.addButton(QMessageBox.Cancel)
-        dlg.setDefaultButton(new)
-        dlg.exec()
-        if dlg.clickedButton()==new:
-            return self.replace(empty,spec) if empty else self.divide('horizontal',spec)
-        if dlg.clickedButton()==replace: return self.replace(self.active,spec)
+        try:
+            dlg.setWindowTitle('打开素材')
+            dlg.setText(Path(path).name)
+            new=dlg.addButton('使用空位' if empty else '向右拆分',QMessageBox.AcceptRole)
+            replace=dlg.addButton('替换当前',QMessageBox.DestructiveRole)
+            dlg.addButton(QMessageBox.Cancel)
+            dlg.setDefaultButton(new)
+            dlg.exec()
+            if dlg.clickedButton()==new:
+                return self.replace(empty,spec) if empty else self.divide('horizontal',spec)
+            if dlg.clickedButton()==replace: return self.replace(self.active,spec)
+        finally:
+            dlg.deleteLater()
 
     def asset_widget(self,frame,preview=False):
         from .image_panel import ImagePanel
@@ -464,7 +479,6 @@ class Board(QScrollArea):
             view=spec.get('view',{})
             if spec['type']=='image':
                 return ImagePanel(path,view)
-            from .markdown_panel import MarkdownPanel
             return MarkdownPanel(self,path,view,preview)
         except UnicodeDecodeError:
             text=QLabel('原文不是 UTF-8，以下为只读预览。请在外部确认编码。')
@@ -480,13 +494,18 @@ class Board(QScrollArea):
             error.setAlignment(Qt.AlignCenter)
             return error
 
-    def preview(self,key):
-        from types import SimpleNamespace
+    def clear_preview(self):
         center=self.host.center
         previous=center.widget(2)
         if previous:
+            if isinstance(previous,MarkdownPanel): previous.detach()
             center.removeWidget(previous)
             previous.deleteLater()
+
+    def preview(self,key):
+        from types import SimpleNamespace
+        center=self.host.center
+        self.clear_preview()
         widget=self.asset_widget(SimpleNamespace(spec=dict(type=kind(key),path=key)),True)
         center.addWidget(widget)
         center.setCurrentWidget(widget)
@@ -500,9 +519,12 @@ class Board(QScrollArea):
     def drop(self,key,paths):
         if not self.activate(key) or not paths: return
         assets=[p for p in paths if p.suffix.lower() in FORMATS]
-        if assets:
-            for path in assets:
-                self.open_asset(path.relative_to(self.host.cat.root).as_posix())
+        for path in assets:
+            try:
+                rel=path.resolve().relative_to(self.host.cat.root).as_posix()
+                self.open_asset(rel)
+            except (ValueError,OSError,RuntimeError) as exc:
+                self.host.warn(exc)
         rest=[p for p in paths if p not in assets]
         if rest: self.host.drop_layers(rest)
 

@@ -131,17 +131,21 @@ def dataset(path, key=None, meta=None):
 
 
 def validate(obj):
-    if obj.get('schema_version') != 1:
+    if not isinstance(obj, dict) or obj.get('schema_version') != 1:
         raise ValueError('伴随文件版本不支持')
+    if 'dataset_id' not in obj:
+        raise ValueError('伴随文件缺少 dataset_id')
     if uuid.UUID(str(obj['dataset_id'])).hex != obj['dataset_id']:
         raise ValueError('无效 UUID')
     for field, kind in dict(metadata=dict, identity=dict, fit_results=list, snr_results=list,
                             global_runs=dict, processing_history=list, data_integrity=dict,
                             versions=dict).items():
-        if not isinstance(obj[field], kind):
+        if not isinstance(obj.get(field), kind):
             raise ValueError(f'伴随文件字段无效 {field}')
     for fit in obj['fit_results']:
+        if not isinstance(fit, dict) or 'id' not in fit:
+            raise ValueError('拟合记录格式无效或缺少 id')
         uuid.UUID(str(fit['id']))
-        if 'run' in fit and fit['run'] not in obj['global_runs']:
+        if 'run' in fit and (not isinstance(fit['run'], str) or fit['run'] not in obj['global_runs']):
             raise ValueError('缺少全局拟合定义')
     return obj

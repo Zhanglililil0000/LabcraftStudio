@@ -17,7 +17,8 @@ def static_svg(path):
     raw=re.sub(br'<!DOCTYPE\s+svg\s+PUBLIC\s+"-//W3C//DTD SVG [^"]+//EN"\s+"[^"]+"\s*>',b'',raw)
     if b'<!' in raw.replace(b'<!--',b'') or b'\0' in raw:
         raise ValueError('不支持 SVG 声明或编码')
-    tree=ElementTree.fromstring(raw)
+    try: tree=ElementTree.fromstring(raw)
+    except ElementTree.ParseError as exc: raise ValueError('SVG 格式无效') from exc
     for el in tree.iter():
         tag=el.tag.split('}')[-1].lower()
         if tag in {'script','foreignobject','image','set','audio','video'} or tag.startswith('animate'):
@@ -78,7 +79,9 @@ class ImagePanel(QGraphicsView):
         self.setStyleSheet('background:'+('transparent' if self.bg=='transparent' else 'white'))
         self.resetTransform()
         self.fitInView(self.bounds,Qt.KeepAspectRatio)
-        if self.view_mode=='original': self.zoom=1/self.transform().m11()
+        if self.view_mode=='original':
+            m11=self.transform().m11()
+            if m11>0: self.zoom=1/m11
         self.scale(self.zoom,self.zoom)
         self.centerOn(self.bounds.width()*self.center[0],self.bounds.height()*self.center[1])
 
@@ -132,6 +135,11 @@ class ImagePanel(QGraphicsView):
         scale=min(rect.width()/w,rect.height()/h)*self.zoom
         out=QRectF(rect.center().x()-w*scale*self.center[0],
                    rect.center().y()-h*scale*self.center[1],w*scale,h*scale)
-        if self.bg=='white': painter.fillRect(rect,Qt.white)
-        if self.vector: self.vector.render(painter,out)
-        else: painter.drawImage(out,self.image)
+        painter.save()
+        try:
+            painter.setClipRect(rect)
+            if self.bg=='white': painter.fillRect(rect,Qt.white)
+            if self.vector: self.vector.render(painter,out)
+            else: painter.drawImage(out,self.image)
+        finally:
+            painter.restore()

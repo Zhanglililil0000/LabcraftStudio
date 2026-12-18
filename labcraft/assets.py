@@ -66,7 +66,9 @@ class AssetActions:
         self.asset_items = {}
         for key, category in self.cat.assets.items():
             path = self.cat.root/key
-            node = QTreeWidgetItem(self.nodes[path.parent], [path.name])
+            parent = self.nodes.get(path.parent)
+            if parent is None: continue
+            node = QTreeWidgetItem(parent, [path.name])
             node.setToolTip(0, str(path))
             node.setData(0, ASSET, key)
             icon = QStyle.SP_FileDialogContentsView if category=='image' else QStyle.SP_FileIcon
@@ -110,7 +112,11 @@ class AssetActions:
         key = item.data(0,ASSET)
         if key:
             menu.addAction('在分析面板中打开', lambda:self.board.open_asset(key))
-            menu.addAction('使用系统程序打开', lambda:QDesktopServices.openUrl(
-                QUrl.fromLocalFile(str(resolve(self.cat.root,key)))))
+            def open_file():
+                try:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolve(self.cat.root,key))))
+                except (ValueError,OSError) as exc:
+                    self.warn(exc)
+            menu.addAction('使用系统程序打开', open_file)
         menu.addAction('导入素材…',lambda:self.add_assets(folder))
         menu.addAction('新建 Markdown…',lambda:self.add_assets(folder,markdown=True))

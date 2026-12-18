@@ -33,18 +33,24 @@ def validate_view(spec):
 
 
 def decode(host,recipe):
-    if type(recipe.get('workspace_version'))!=int or recipe['workspace_version']!=1:
+    if not isinstance(recipe,dict) or type(recipe.get('workspace_version'))!=int or recipe['workspace_version']!=1:
         raise ValueError('不支持此工作区版本，请使用对应版本打开')
-    ids=ws.check(recipe['layout'])
-    panels=deepcopy(recipe['panels'])
-    if not isinstance(panels,dict) or ids!=set(panels) or recipe['active_panel'] not in ids:
+    ids=ws.check(recipe.get('layout'))
+    panels=deepcopy(recipe.get('panels'))
+    active=recipe.get('active_panel')
+    if not isinstance(panels,dict) or ids!=set(panels) or not isinstance(active,str) or active not in ids:
         raise ValueError('布局与面板不一致')
     total=0
     for spec in panels.values():
+        if not isinstance(spec,dict) or 'type' not in spec:
+            raise ValueError('面板格式无效或缺少类型')
         category=spec['type']
         if category=='plot':
-            plot=spec['plot']
-            cfg,layers=host.recipe_content(plot)
+            plot=spec.get('plot')
+            if not isinstance(plot,dict): raise ValueError('绘图面板格式无效')
+            try: cfg,layers=host.recipe_content(plot)
+            except (KeyError,TypeError,AttributeError) as exc:
+                raise ValueError('绘图方案格式无效') from exc
             if (not isinstance(cfg.get('legend_fields',[]),list) or
                     not isinstance(cfg.get('legend_header',''),str) or
                     not isinstance(cfg.get('fonts',{}),dict) or
@@ -62,6 +68,7 @@ def decode(host,recipe):
                         or any(type(l[k]) not in (int,float) or not math.isfinite(l[k])
                                for k in ('scale','offset','width'))):
                     raise ValueError('图层列无效')
+                if l['width']<=0: raise ValueError('图层线宽必须大于 0')
             for name,value in cfg.items():
                 if name in ('title','x','xu','y','yu','y2','y2u','xr','yr','y2r','mode') and not isinstance(value,str):
                     raise ValueError('坐标轴设置无效')
@@ -70,14 +77,15 @@ def decode(host,recipe):
             if not -1<=plot.get('index',0)<=len(layers): raise ValueError('图层选择无效')
             plot.update(cfg=cfg,layers=layers)
         elif category in ('image','markdown'):
+            if not isinstance(spec.get('path'),str): raise ValueError('素材路径无效')
             if kind(spec['path'])!=category: raise ValueError('素材类型不一致')
             resolve(host.cat.root,spec['path'])
             validate_view(spec)
         elif category!='empty':
             raise ValueError('未知面板类型')
-    extra={k:v for k,v in recipe.items() if k not in
+    extra={k:deepcopy(v) for k,v in recipe.items() if k not in
            ('workspace_version','project','active_panel','layout','panels')}
-    return dict(layout=recipe['layout'],active_panel=recipe['active_panel'],
+    return dict(layout=deepcopy(recipe['layout']),active_panel=active,
                 panels=panels,extended=True,extra=extra)
 
 

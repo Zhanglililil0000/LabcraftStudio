@@ -1,5 +1,8 @@
 import json
+from copy import deepcopy
+from unittest import TestCase
 from unittest.mock import patch
+from labcraft.workspace_recipe import decode
 from tests.test_plot_panels import exercise
 from PySide6.QtWidgets import QMessageBox
 
@@ -20,6 +23,21 @@ def check(w,root):
         saved=w.save()
     assert saved!=old and old.read_bytes()==raw
     data=json.loads(saved.read_bytes())
+    before=deepcopy(data)
+    decoded=decode(w,data)
+    decoded['layout']['weights'][0]=0
+    assert data==before
+    key=data['active_panel']
+    for spec in (None,[],{},dict(type='plot'),dict(type='plot',plot=[]),
+                 dict(type='image'),dict(type='markdown',path=1)):
+        invalid=dict(data,panels={**data['panels'],key:spec})
+        with TestCase().assertRaises(ValueError):
+            decode(w,invalid)
+    invalid=deepcopy(data)
+    for width in (0,-1):
+        invalid['panels'][key]['plot']['layers'][0]['width']=width
+        with TestCase().assertRaisesRegex(ValueError,'线宽'):
+            decode(w,invalid)
     assert 'links' not in data and 'notes' not in str(data)
     assert not w.plot_changed()
     w.load(path=old)

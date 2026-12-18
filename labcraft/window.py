@@ -312,8 +312,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if not self.cat: return
         from .workspace_export import ExportDialog
         dialog=ExportDialog(self.board)
-        dialog.exec()
-        dialog.deleteLater()
+        try: dialog.exec()
+        finally: dialog.deleteLater()
 
     def output(self):
         if not self.compared(): return
@@ -475,10 +475,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.current_recipe=None
         self.recipe_stamp=None
         self.recipe_bytes=None
-        preview=self.center.widget(2)
-        if preview:
-            self.center.removeWidget(preview)
-            preview.deleteLater()
+        self.board.clear_preview()
         for doc in self.board.documents.values(): doc.deleteLater()
         self.board.documents.clear()
         self.board.unlinked.clear()
@@ -914,6 +911,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if not self.finish_meta() or not self.board.flush() or not self.confirm_plot_exit():
             event.ignore()
             return
+        app=QApplication.instance()
+        if app: app.removeEventFilter(self.board)
         self.timer.stop()
         self.browser.cancel()
         self.browser.pool.waitForDone()

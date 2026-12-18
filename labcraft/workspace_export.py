@@ -211,7 +211,8 @@ def export(board,path,opt):
         if not tmp.stat().st_size: raise OSError('输出为空')
         if fmt=='.svg':
             from xml.etree import ElementTree
-            ElementTree.parse(tmp)
+            try: ElementTree.parse(tmp)
+            except ElementTree.ParseError as exc: raise OSError('SVG 输出无效') from exc
         if fmt=='.pdf' and b'%%EOF' not in tmp.read_bytes()[-1024:]:
             raise OSError('PDF 不完整')
         if os.name=='nt': tmp.rename(path)

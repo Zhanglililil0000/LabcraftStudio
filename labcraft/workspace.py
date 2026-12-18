@@ -75,11 +75,17 @@ def divide(root,key,axis):
         raise ValueError('最多 36 格')
     node=next(n for n in walk(root) if n.get('panel')==key)
     container,_=parent(root,key)
-    if container: container.pop('sync_group',None)
     extra=leaf()
+    original=node.copy()
     node.clear()
     node.update(split(axis,[leaf(key),extra]))
-    check(root)
+    try:
+        check(root)
+    except Exception:
+        node.clear()
+        node.update(original)
+        raise
+    if container: container.pop('sync_group',None)
     return extra['panel']
 
 

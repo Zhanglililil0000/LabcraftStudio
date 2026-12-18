@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import TestCase
 from unittest.mock import patch
+from xml.etree import ElementTree
 from tests.test_plot_panels import exercise
 from labcraft.workspace_export import export,Options,preview_image,ExportDialog
 from PySide6.QtGui import QImage,QImageReader
@@ -49,6 +51,9 @@ def check(w,root):
             try: export(board,Path(d)/'bad.pdf',opt)
             except OSError: pass
             else: raise AssertionError
+        with patch.object(ElementTree,'parse',side_effect=ElementTree.ParseError()), \
+                TestCase().assertRaisesRegex(OSError,'SVG 输出无效'):
+            export(board,Path(d)/'bad.svg',opt)
         assert len(list(Path(d).iterdir()))==4
         session=next(iter(board.documents.values()))
         session.doc.setPlainText('many\n\n'*100)
