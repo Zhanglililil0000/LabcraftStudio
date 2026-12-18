@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPainterPath, QPen, QP
 from PySide6.QtWidgets import QTreeWidget
 
 from .browser import BIN
+from .assets import ASSET
 
 
 def plot_plans_icon():
@@ -51,7 +52,7 @@ class FileTree(QTreeWidget):
 
     def destination(self,event):
         item=self.itemAt(event.position().toPoint())
-        if item and not item.data(0,BIN) and item.data(0,Qt.UserRole) is None and not item.data(0,Qt.UserRole+1):
+        if item and not item.data(0,ASSET) and not item.data(0,BIN) and item.data(0,Qt.UserRole) is None and not item.data(0,Qt.UserRole+1):
             return Path(item.toolTip(0))
 
     def dragMoveEvent(self,event):
@@ -86,11 +87,11 @@ class FileTree(QTreeWidget):
         mime=QMimeData()
         if any(i.data(0,BIN) or not i.flags() & Qt.ItemIsDragEnabled for i in items):
             return mime
-        if any(not i.data(0,Qt.UserRole) and not i.data(0,Qt.UserRole+1) for i in items):
+        if any(not i.data(0,ASSET) and not i.data(0,Qt.UserRole) and not i.data(0,Qt.UserRole+1) for i in items):
             # Folder moves stay inside this tree, never export a whole directory to other apps.
             mime.setData(self.folder_format,json.dumps([i.toolTip(0) for i in items]).encode())
             return mime
-        mime.setUrls([QUrl.fromLocalFile(i.toolTip(0)) for i in items if i.data(0,Qt.UserRole) or i.data(0,Qt.UserRole+1)])
+        mime.setUrls([QUrl.fromLocalFile(i.toolTip(0)) for i in items if i.data(0,ASSET) or i.data(0,Qt.UserRole) or i.data(0,Qt.UserRole+1)])
         return mime
 
     def startDrag(self,actions):

@@ -326,7 +326,8 @@ class Browsing:
         for tool in self.analysis_tools: tool.setVisible(bool(index))
         self.hint.setText('拖到绘图区或双击添加图层' if index else '单击选中 · 双击放大 · 右键分析')
         self.center.setCurrentIndex(index)
-        self.tabs.setVisible(bool(index))
+        self.tabs.setVisible(bool(index) and self.active_plot is not self.idle_plot)
+        self.asset_info.setVisible(bool(index) and self.active_plot is self.idle_plot)
         if index: self.browser.cancel()
         else: self.preview_current()
 
@@ -342,6 +343,14 @@ class Browsing:
             self.mode.setValue(0)
             return
         if self.mode.value() or node.data(0,Qt.UserRole+1): return
+        from .assets import ASSET
+        asset=node.data(0,ASSET) or deleted
+        if asset and Path(asset).suffix.lower() in {'.png','.jpg','.jpeg','.svg','.md','.markdown'}:
+            if deleted:
+                self.center.setCurrentIndex(0)
+                return self.browser.folder('回收站 · 还原后可查看素材',[])
+            return self.board.preview(asset)
+        self.center.setCurrentIndex(0)
         key=node.data(0,Qt.UserRole)
         if deleted=='bin':
             self.browser.folder('项目回收站',[(k,self.cat.root/k) for k in self.bin_items])

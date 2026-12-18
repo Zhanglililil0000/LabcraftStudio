@@ -111,7 +111,7 @@ class Catalog(Store,Pairs):
         folder=self.recipe_folder(folder or self.recipes)
         if not valid_name(stem):
             raise ValueError('请输入有效的方案名称')
-        if 'links' not in recipe:
+        if 'links' not in recipe and 'workspace_version' not in recipe:
             recipe=dict(recipe,links=self.identities([l['id'] for l in recipe.get('layers',[])] or recipe.get('ids',[])))
         index=1
         while True:
@@ -128,7 +128,7 @@ class Catalog(Store,Pairs):
         self.recipe_folder(path.parent)
         if path.suffix.lower()!='.json' or path.is_symlink():
             raise ValueError('只能更新当前项目的方案')
-        if 'links' not in recipe:
+        if 'links' not in recipe and 'workspace_version' not in recipe:
             recipe=dict(recipe,links=self.identities([l['id'] for l in recipe.get('layers',[])] or recipe.get('ids',[])))
         data=path.read_bytes()
         if path.stat().st_mtime_ns!=stamp:
@@ -296,7 +296,7 @@ class Catalog(Store,Pairs):
                     raise ValueError('不能移动项目根目录、方案根目录或子项目')
                 if folder.is_relative_to(source):
                     raise ValueError('不能将文件夹移入自身或其子目录')
-            elif key not in self.files or not source.is_file() or source.resolve()!=source:
+            elif (key not in self.files and key not in self.assets) or not source.is_file() or source.resolve()!=source:
                 raise ValueError(f'源文件已变更，请刷新：{key}')
             if folder.is_relative_to(self.recipes)!=source.is_relative_to(self.recipes):
                 raise ValueError('数据和绘图方案请在各自的目录内移动')
@@ -318,7 +318,8 @@ class Catalog(Store,Pairs):
         return plans,changes
 
     def relocate(self,paths,changes,trash=None,restore=None):
-        moved=[]
+        if getattr(self,'before_move',None) and not self.before_move():
+            raise ValueError('请先处理文档保存冲突')
         watcher=getattr(self,'watcher',None)
         watched=[]
         if watcher and any((self.root/p).is_dir() for p in paths):
@@ -362,7 +363,7 @@ class Catalog(Store,Pairs):
                 old=p.relative_to(self.root).as_posix()
                 recipe=(token and p.is_relative_to(self.recipes) and p.suffix.lower()=='.json'
                         and p.is_file() and not p.is_symlink())
-                if not recipe and p not in self.dirs and old not in self.files:
+                if not recipe and p not in self.dirs and old not in self.files and old not in self.assets:
                     raise ValueError('请选择项目内的数据或目录')
                 if token:
                     new=Path('.trash')/token/old

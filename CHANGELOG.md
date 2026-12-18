@@ -1,5 +1,12 @@
 0.1 三栏窗口、仓库切换、虚拟项目树和两种导入模式。
 
+## Analysis Workspace V2 · 工作区升级
+
+- 分析区新增可调网格、局部拆分与合并、面板交换、最大化和布局撤回。绘图面板独立管理图层与坐标轴。
+- 项目树支持图片与 Markdown 素材。Markdown 直接保存原文，提供冲突检查。素材路径随程序内移动更新。
+- PlotPlans 支持完整工作区和旧单图。Ctrl+Shift+E 可输出 PDF、SVG、PNG、JPG。
+- 详见[操作步骤](docs/USAGE.md#多面板分析工作区)及[验证记录](docs/development/Analysis_Workspace_V2_Verification.md)。
+
 ## Storage V2 Transition · 2026-12-17
 
 - 光谱伴随文件、可重建索引、UUID 方案引用、文件对管理和完整性检查。

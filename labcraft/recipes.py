@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import plotting as pl
+from . import workspace_recipe as wr
 from .browser import BIN
 from .catalog import recipe_stem
 from .history import editing
@@ -74,6 +75,9 @@ class Recipes:
             dialog.deleteLater()
 
     def activate_node(self,item,column=0):
+        from .assets import ASSET
+        if item.data(0,ASSET):
+            return self.board.open_asset(item.data(0,ASSET))
         path=item.data(0,Qt.UserRole+1)
         if path: self.load(path=path)
         elif self.mode.value() and item.data(0,Qt.UserRole): self.add_layers([item.data(0,Qt.UserRole)])
@@ -81,6 +85,7 @@ class Recipes:
     def set_recipe(self,path):
         self.current_recipe=path
         self.recipe_stamp=path.stat().st_mtime_ns if path else None
+        self.recipe_bytes=path.read_bytes() if path else None
         self.title()
         self.show_recipes(True)
         if self.search.text(): self.filter_tree()
@@ -88,10 +93,13 @@ class Recipes:
     @editing('新建绘图')
     def blank_plot(self):
         if not self.cat: return
-        if self.layers and QMessageBox.question(self,'新建空白绘图','清空当前画布？未保存的修改将丢失。')!=QMessageBox.Yes: return
+        if not self.board.flush(): return
+        if (self.layers or self.board.extended) and QMessageBox.question(self,'新建空白绘图','清空当前画布？未保存的修改将丢失。')!=QMessageBox.Yes: return
         self.tree.setCurrentItem(self.nodes[self.cat.root])
         self.mode.setValue(1)
         self.set_recipe(None)
+        if self.board.extended: self.board.restore_state()
+        self.board.saved=None
         self.cfg=pl.defaults.copy()
         self.guides.reload()
         self.sync()
@@ -122,6 +130,8 @@ class Recipes:
         return cfg,layers
 
     def plot_changed(self):
+        if self.board.extended:
+            return not self.current_recipe or wr.comparable(self.board.state())!=self.board.saved
         if not self.current_recipe:
             return bool(self.layers or {**self.cfg,'guides':self.cfg.get('guides',[])}!={**pl.defaults,'guides':[]})
         try:
@@ -131,6 +141,12 @@ class Recipes:
             return json.dumps(saved,sort_keys=True)!=json.dumps((self.cfg,self.layers),sort_keys=True)
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
             return True
+
+    def confirm_workspace_change(self):
+        if not self.board.extended or not self.plot_changed(): return True
+        choice=QMessageBox.question(self,'切换工作区','保存当前工作区的修改？',
+            QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel,QMessageBox.Cancel)
+        return choice==QMessageBox.Discard or (choice==QMessageBox.Save and bool(self.save()))
 
     def confirm_plot_exit(self):
         if not self.cat or not self.plot_changed():
@@ -161,13 +177,25 @@ class Recipes:
 
     def save(self,checked=False,*,named=False):
         if not self.cat: return
+        from .markdown_panel import MarkdownPanel
+        frame=self.board.frames[self.board.active]
+        if (not named and self.mode.value() and isinstance(frame.content,MarkdownPanel)
+                and frame.content.editor.hasFocus() and self.sender() is getattr(self,'save_action',None)):
+            frame.content.session.resolve_conflict()
+            return
         rows=self.layers
         if not rows and not self.current_recipe and not self.plot_changed():
             self.statusBar().showMessage('请先选择要保存的光谱',4000)
             return
         path=self.current_recipe
-        if path and (not path.is_file() or path.stat().st_mtime_ns!=self.recipe_stamp):
+        if path and self.board.extended and not self.board.saved:
             named=True
+        if path:
+            try:
+                if (not path.is_file() or path.stat().st_mtime_ns!=self.recipe_stamp or
+                        path.read_bytes()!=self.recipe_bytes):
+                    named=True
+            except OSError: named=True
         if named or not path:
             if not self.recipe_folders(): return self.warn('绘图方案目录不可用，请刷新项目')
             result=self.recipe_destination(path)
@@ -177,17 +205,23 @@ class Recipes:
             if not stem: return self.warn('请输入方案名称')
             path=None
         try:
-            keys=[r['id'] for r in rows]
-            recipe=dict(cfg=self.cfg,layers=self.layers,ids=keys,
-                        links=self.cat.identities(keys),project=self.cat.uid)
+            if self.board.extended:
+                recipe=wr.encode(self)
+            else:
+                keys=[r['id'] for r in rows]
+                recipe=dict(cfg=self.cfg,layers=self.layers,ids=keys,
+                            links=self.cat.identities(keys),project=self.cat.uid)
             state=self.snapshot()
-            previous=json.loads(path.read_text(encoding='utf8')) if path else None
+            if path and path.read_bytes()!=self.recipe_bytes:
+                raise ValueError('方案发生外部变化，请另存为')
+            previous=json.loads(self.recipe_bytes) if path else None
             if path:
                 recipe={**previous,**recipe}
                 self.cat.replace_recipe(path,recipe,self.recipe_stamp)
             else:
                 path=self.cat.write_recipe(stem,recipe,folder)
             self.set_recipe(path)
+            self.board.saved=wr.comparable(self.board.state()) if self.board.extended else None
             self.record_output(path,previous,state)
             self.statusBar().showMessage(f'已保存至 {path}',6000)
             return path
@@ -199,13 +233,26 @@ class Recipes:
         path=path or QFileDialog.getOpenFileName(self,'加载方案',str(self.cat.recipes),'JSON (*.json)')[0]
         if path:
             try:
-                recipe=json.loads(Path(path).read_text(encoding='utf8'))
+                from .storage import decode
+                recipe=decode(Path(path).read_bytes())
                 if not isinstance(recipe,dict): raise ValueError('绘图方案格式无效')
                 if recipe.get('project')!=self.cat.uid: return self.warn('请先打开对应项目')
+                if not self.board.flush() or not self.confirm_workspace_change(): return
+                if 'workspace_version' in recipe:
+                    state=wr.decode(self,recipe)
+                    self.board.restore_state(state)
+                    self.mode.setValue(1)
+                    path=Path(path).resolve()
+                    self.set_recipe(path if path.parent in self.recipe_folders() and path.suffix.lower()=='.json' else None)
+                    self.board.saved=wr.comparable(self.board.state())
+                    return
                 layers=recipe.get('layers',recipe.get('ids',[]))
                 if isinstance(layers,list) and len(layers)>self.max_layers:
                     return self.warn(f'方案超过 {self.max_layers} 层，请先在“编辑 → 首选项”调高上限。')
-                self.cfg,self.layers=self.recipe_content(recipe)
+                cfg,rows=self.recipe_content(recipe)
+                if self.board.extended: self.board.restore_state()
+                self.board.saved=None
+                self.cfg,self.layers=cfg,rows
                 self.guides.reload()
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])

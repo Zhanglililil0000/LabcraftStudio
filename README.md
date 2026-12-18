@@ -1,4 +1,10 @@
-# Labcraft Studio · Storage V2 Transition
+# Labcraft Studio · Analysis Workspace V2
+
+分析模式支持多张独立光谱图、结构图和 Markdown 笔记混排。点击「工作区布局」调整行列，拖动面板分隔线，按 Ctrl+Shift+E 导出组合图。已有 Storage V2 项目直接打开，原单图方案仍可使用。
+
+[工作区操作](docs/USAGE.md#多面板分析工作区) · [阶段验证与限制](docs/development/Analysis_Workspace_V2_Verification.md)
+
+![同一光谱的完整波段与局部放大，配合 SVG 和 Markdown 笔记](docs/images/workspace.png)
 
 [迁移指南](docs/development/MIGRATION.md) · [存储映射](docs/development/P0.md) · [验证记录](docs/development/P7.md)
 

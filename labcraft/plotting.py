@@ -223,6 +223,8 @@ def render(path,data,cfg,n):
                 ax.text(x,y,format(g['value'],'.9g'),color=g['color'],clip_on=True,fontsize=sizes['guide'],
                         transform=ax.get_xaxis_transform() if guide_x else ax.get_yaxis_transform(),
                         backgroundcolor='white',ha='center',va='center')
+    if path is None:
+        return fig
     stream=open(path,'xb')
     try:
         with stream as f:

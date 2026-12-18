@@ -21,6 +21,29 @@ git diff --check
 
 无显示器时可在当前 PowerShell 会话设置 $env:QT_QPA_PLATFORM = 'offscreen'。图形外观和字体仍需在正常桌面检查。测试覆盖普通拟合、全局关联、多模型绘制与导出、缩略图、方案恢复和主程序操作。性能测试单独运行。
 
+## 分析工作区
+
+[技术设计](development/Analysis_Workspace_V2_Technical_Design.md) · [开发计划](development/Analysis_Workspace_V2_Development_Plan.md) · [验证记录](development/Analysis_Workspace_V2_Verification.md)
+
+除原回归外，在独立进程运行下列模块。最后一项使用 Windows Qt 后端和临时项目，可选一个截图输出路径。测试时不要启动真实项目。
+
+```powershell
+python -m tests.test_assets
+python -m tests.test_workspace_layout
+python -m tests.test_plot_panels
+python -m tests.test_images
+python -m tests.test_markdown
+python -m tests.test_workspace_recipe
+python -m tests.test_asset_moves
+python -m tests.test_workspace_export
+python -m tests.test_workspace_flow
+python -m scripts.bench_workspace
+```
+
+- workspace.py 只处理树和矩形。panels.py 管理活动面板、文档及控件生命周期。plot_panel.py 持有独立的 pyqtgraph 场景，主窗口的编辑器只绑定活动绘图。
+- assets.py 分类和限制路径。image_panel.py、markdown_panel.py 负责视图。asset_moves.py 与 pairs.py 共用文件事务。遇到恢复冲突不要删除 pair.json。
+- workspace_recipe.py 管理 workspace_version 1。不要混同项目版本 2。workspace_export.py 使用物理尺寸排版，沿用 plotting.py 的数值和绘图逻辑。
+
 ## 模块索引
 
 | 模块 | 主要职责 |

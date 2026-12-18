@@ -163,6 +163,8 @@ class Store:
 
     def scan(self,initial=False):
         from .pairs import recover
+        from .assets import FORMATS, kind
+        assets={}
         from .catalog import natural
         with st.lock(self.control):
             recover(self.root,self.control)
@@ -186,6 +188,11 @@ class Store:
                     path=folder/name
                     if name.lower().endswith('.labmeta.json'):
                         sides.add(path)
+                    if not hidden and path.suffix.lower() in FORMATS and not path.is_symlink() and path.is_file():
+                        key=path.relative_to(self.root).as_posix()
+                        assets[key]=kind(path)
+                        stamps[key]=(path.stat().st_mtime_ns,path.stat().st_size)
+                        continue
                     if path.suffix.lower() not in self.extensions or path.is_symlink():
                         continue
                     key=path.relative_to(self.root).as_posix()
@@ -247,6 +254,7 @@ class Store:
             if self.db is not None:
                 self.db.close()
             self.db,self.docs,self.raw=db,docs,raws
+            self.assets=assets
             self.dirs,self.files,self.stamps,self.errors=dirs,files,stamps,errors
             self.project,self.project_raw=project,raw
             self.uid,self.created,self.info=project['id'],project['created'],project['info']

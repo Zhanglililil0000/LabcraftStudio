@@ -50,7 +50,7 @@ class Canvas(pg.GraphicsLayoutWidget):
         event.accept()
 
     def dragEnterEvent(self,e):
-        if e.source() is self.tree: e.acceptProposedAction()
+        if e.source() is self.tree and e.mimeData().hasUrls(): e.acceptProposedAction()
         else: e.ignore()
 
     def dragMoveEvent(self,e):
@@ -75,14 +75,14 @@ class LayerList(QListWidget):
 
 class Layers:
     def workspace(self,split,scroll):
-        self.layers=[]
-        self.graph=Canvas(self.tree)
-        self.graph.host=self
-        self.graph.dropped.connect(self.drop_layers)
-        self.graph.scene().sigMouseMoved.connect(self.position)
-        center=QWidget()
-        body=QVBoxLayout(center)
-        body.setContentsMargins(4,4,4,4)
+        from .panels import Board
+        from .plot_panel import PlotPanel
+        self.board=Board(self)
+        self.idle_plot=PlotPanel(self.board,None,{})
+        self.idle_plot.setParent(self)
+        self.idle_plot.hide()
+        self.board.add(self.board.active,{'type':'plot'})
+        self.active_plot=self.board.plots()[0]
         self.range_dialog=QDialog(self)
         self.range_dialog.setWindowTitle('绘图范围')
         self.range_dialog.setMinimumWidth(410)
@@ -105,18 +105,11 @@ class Layers:
         buttons.accepted.connect(self.set_ranges)
         buttons.rejected.connect(self.range_dialog.reject)
         grid.addWidget(buttons,5,0,1,3)
-        self.chart_title=QLabel()
-        self.chart_title.setTextFormat(Qt.PlainText)
-        self.chart_title.setAlignment(Qt.AlignCenter)
-        self.chart_title.setWordWrap(True)
-        self.chart_title.hide()
-        body.addWidget(self.chart_title)
-        body.addWidget(self.graph,1)
         from .browser import Browser
         self.center=QStackedWidget()
         self.browser=Browser(self)
         self.center.addWidget(self.browser)
-        self.center.addWidget(center)
+        self.center.addWidget(self.board)
         split.addWidget(self.center)
         right=QSplitter(Qt.Vertical)
         top=QTabWidget()
@@ -132,6 +125,11 @@ class Layers:
         right.addWidget(top)
         self.tabs=QTabWidget()
         right.addWidget(self.tabs)
+        self.asset_info=QLabel()
+        self.asset_info.setTextFormat(Qt.PlainText)
+        self.asset_info.setWordWrap(True)
+        self.asset_info.hide()
+        right.addWidget(self.asset_info)
         right.setMaximumWidth(510)
         split.addWidget(right)
         right.setSizes([265,520])
@@ -266,8 +264,6 @@ class Layers:
             form.addRow(label,field)
             field.editingFinished.connect(self.axis_changed)
         self.tabs.addTab(axes,'坐标轴')
-        from .guides import Guides
-        self.guides=Guides(self)
         self.tabs.addTab(self.guides,'辅助线与文本')
         from .legend import LegendPanel
         self.legend_panel=LegendPanel(self)
@@ -393,6 +389,7 @@ class Layers:
 
     @editing('添加图层')
     def add_layers(self,keys,name=None):
+        if self.active_plot is self.idle_plot and not self.board.target_plot(): return
         if len(self.layers)+len(keys)>self.max_layers:
             self.statusBar().showMessage(f'图层上限为 {self.max_layers}，可在“编辑 → 首选项”调整。此次未添加。',6500)
             return
@@ -429,7 +426,7 @@ class Layers:
         self.details_button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
         self.layer_details.setVisible(expanded)
 
-    def render_layers(self,index=None,*,axis_change=False):
+    def render_layers(self,index=None,*,axis_change=False,redraw=True):
         if 'original_axis' in self.cfg and all(l.get('x_mode','raw')=='raw' for l in self.layers):
             title,unit,limits=self.cfg.pop('original_axis')
             self.set_x_display(title,unit,limits)
@@ -461,6 +458,7 @@ class Layers:
         self.edit_layer(self.stack.currentRow())
         if self.stack.currentItem():
             self.stack.scrollToItem(self.stack.currentItem())
+        if not redraw: return
         if axis_change: self.draw(axis_change=True)
         else: self.draw()
 

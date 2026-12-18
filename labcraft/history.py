@@ -25,7 +25,8 @@ def editing(label):
                 result=fn(obj,*args,**kwargs)
             finally:
                 w.recording_blocked=False
-            if before[:4]!=w.snapshot()[:4]:
+            after=w.snapshot()
+            if before[:4]!=after[:4] or before[5]!=after[5]:
                 w.remember(label,before)
             return result
         return wrapped
@@ -132,7 +133,8 @@ class History:
                 self.right_views[plot].setYRange(*right,padding=0)
 
     def snapshot(self):
-        return deepcopy((self.cfg,self.layers,self.current_recipe,self.stack.currentRow(),self.view_ranges()))
+        state=self.board.state() if self.board.extended else None
+        return deepcopy((self.cfg,self.layers,self.current_recipe,self.stack.currentRow(),self.view_ranges(),state,self.board.saved))
 
     def remember(self,label,state=None,inverse=None):
         if self.recording_blocked: return
@@ -145,13 +147,22 @@ class History:
         self.undo_action.setToolTip('撤回 '+(self.history[-1][0] if self.history else '')+'  Ctrl+Z')
 
     def undo(self):
+        from PySide6.QtWidgets import QPlainTextEdit
+        if isinstance(self.focusWidget(),QPlainTextEdit):
+            self.focusWidget().undo()
+            return
         if not self.finish_meta() or not self.history: return
+        if not self.board.flush(): return
         label,state,inverse=self.history[-1]
         self.recording_blocked=True
         try:
             if inverse: inverse()
             if state:
-                self.cfg,self.layers,path,index,ranges=deepcopy(state)
+                cfg,layers,path,index,ranges,workspace,saved=deepcopy(state)
+                self.board.saved=saved
+                if workspace or self.board.extended:
+                    self.board.restore_state(workspace)
+                self.cfg,self.layers=cfg,layers
                 self.set_recipe(path if path and path.is_file() else None)
                 self.sync()
                 for k,b in self.axes.items(): b.setText(self.cfg[k])
@@ -177,7 +188,10 @@ class History:
         self.refresh()
 
     def record_move(self,paths,changes,trash,restore):
-        if self.recording_blocked or not paths: return
+        if not paths: return
+        original=self.snapshot() if not self.recording_blocked else None
+        self.board.files_moved(paths,trash)
+        if self.recording_blocked: return
         rev={v:k for k,v in paths.items()}
         mapping={v:k for k,v in changes.items()}
         root=self.cat.root
@@ -190,7 +204,7 @@ class History:
                 if restore: b.parent.mkdir(parents=True,exist_ok=True)
             self.cat.relocate(rev,mapping,trash=restore,restore=trash)
             self.rescan(mapping,force=bool(trash or restore))
-        self.remember('删除' if trash else '还原' if restore else '移动或重命名',self.snapshot(),reverse)
+        self.remember('删除' if trash else '还原' if restore else '移动或重命名',original,reverse)
         if self.current_recipe:
             for old,new in paths.items():
                 if self.current_recipe.is_relative_to(root/old):

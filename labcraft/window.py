@@ -19,11 +19,13 @@ from PySide6.QtWidgets import (
 import pyqtgraph as pg
 
 from . import plotting as pl
+from .assets import AssetActions, ASSET, FORMATS
 from .browser import BIN, Browsing
 from .layers import Layers
 from .history import editing, History
 from .catalog import Catalog, parse_meta
 from .canvas import PlotCanvas
+from .plot_panel import PlotEditor
 from .recipes import Recipes
 from .metadata import ExperimentInfo
 from .file_tree import FileTree, plot_plans_icon
@@ -32,7 +34,7 @@ from .recycle import Recycle
 from .importer import import_one, sources
 
 
-class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,History,Layers,QMainWindow):
+class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,History,Layers,QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1340,810)
@@ -40,8 +42,6 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.setAcceptDrops(True)
         self.cat = None
         self.start_history()
-        self.cfg=pl.defaults.copy()
-        self.plots=[]
         pg.setConfigOptions(background='w',foreground='#33465b',antialias=True)
         split=QSplitter()
         self.setCentralWidget(split)
@@ -74,8 +74,6 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.watcher.directoryChanged.connect(self.directory_changed)
         self.current_recipe=None
         self.recipe_items={}
-        self.curve_items={}
-        self.right_views={}
         self.search_cache={}
         self.items={}
         self.nodes={}
@@ -190,6 +188,8 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         action(0,'打开项目文件夹',self.choose_folder,'Ctrl+Shift+O')
         action(0,'导入数据',self.import_files,'Ctrl+I',True)
         action(0,'导入文件夹',self.import_dir,'Ctrl+Shift+I')
+        action(0,'导入素材…',lambda:self.add_assets())
+        action(0,'新建 Markdown…',lambda:self.add_assets(markdown=True))
         action(0,'项目属性',self.project_info,'Ctrl+Alt+P')
         action(0,'刷新',self.rescan,'F5',True)
         action(0,'导出完整数据文件对',self.export_pair)
@@ -197,7 +197,8 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         action(0,'解决数据身份冲突',self.resolve_storage)
         action(0,'查看迁移报告',self.migration_report)
         action(0,'新建空白绘图',self.blank_plot,'Ctrl+Alt+N')
-        action(0,'保存绘图方案',self.save,'Ctrl+S')
+        self.save_action=action(0,'保存绘图方案',self.save,'Ctrl+S')
+        action(0,'保存整个工作区',lambda:self.save())
         action(0,'绘图方案另存为',lambda:self.save(named=True),'Ctrl+Shift+S')
         action(0,'打开绘图方案',self.load,'Ctrl+L')
         action(1,'新建文件夹',self.new_folder,'Ctrl+Shift+N',True)
@@ -212,13 +213,16 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         action(2,'添加图层',self.add_selected,'Ctrl+D',True)
         action(2,'移除当前图层',self.remove_layer)
         action(2,'添加竖线',lambda:self.guides.add('x'),'Alt+V')
-        action(2,'添加说明文本…',self.guides.add_text)
+        action(2,'添加说明文本…',lambda:self.guides.add_text())
         action(2,'添加横线',lambda:self.guides.add('y'),'Alt+H')
         action(2,'色系',self.choose_palette,'',True)
         action(2,'绘图区字号…',self.edit_plot_fonts)
         action(2,'绘图范围',self.edit_ranges,'Ctrl+R',True)
         action(2,'自适应',self.fit,'Home',True)
         action(0,'导出图形',self.output,'Ctrl+E',True)
+        self.plot_actions=list(menus[2].actions())[1:]+[tools['导出图形']]
+        action(2,'工作区布局…',self.board.layout_dialog,'',True)
+        action(0,'导出工作区',self.export_workspace,'Ctrl+Shift+E',True)
         action(0,'退出',self.close,'Ctrl+Q')
 
         self.bar.setIconSize(QSize(16,16))
@@ -236,6 +240,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         group('编辑',[('撤回',QStyle.SP_ArrowBack),('添加图层',QStyle.SP_FileDialogListView)])
         self.browse_cut=len(self.bar.actions())-1
         group('绘图',[])
+        self.bar.addAction(tools['工作区布局…'])
         self.bar.addWidget(self.layoutMode)
         for name,icon in [('色系',QStyle.SP_DialogResetButton),('绘图范围',QStyle.SP_FileDialogDetailedView),('自适应',QStyle.SP_TitleBarMaxButton)]:
             if name=='色系':
@@ -243,7 +248,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 tools[name].setIcon(swatch(colors_for('分类对比',4), 20))
             else: tools[name].setIcon(self.style().standardIcon(icon))
             self.bar.addAction(tools[name])
-        group('输出',[('导出图形',QStyle.SP_DialogSaveButton)])
+        group('输出',[('导出图形',QStyle.SP_DialogSaveButton),('导出工作区',QStyle.SP_FileDialogListView)])
         for title,widget in [('文件浏览器',left),('右侧面板',right)]:
             a=menus[3].addAction(title)
             a.setCheckable(True)
@@ -259,6 +264,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.analysis_tools=self.bar.actions()[self.browse_cut:]
         self.analysis_tools.remove(tools["添加图层"])
         self.layer_button=self.bar.widgetForAction(tools["添加图层"])
+        self.board.rebuild()
         self.change_mode(0)
         self.setStyleSheet("""
         QWidget {color:#20384c;background:#f4f7fa;font:10pt 'Microsoft YaHei UI'}
@@ -301,6 +307,13 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         path=Path(folder)
         if path in self.nodes:
             self.timer.start(450)
+
+    def export_workspace(self):
+        if not self.cat: return
+        from .workspace_export import ExportDialog
+        dialog=ExportDialog(self.board)
+        dialog.exec()
+        dialog.deleteLater()
 
     def output(self):
         if not self.compared(): return
@@ -439,7 +452,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         QMessageBox.warning(self,'Labcraft',str(msg))
 
     def open(self,root,create=None):
-        if not self.finish_meta(): return False
+        if not self.board.flush() or not self.finish_meta() or not self.confirm_workspace_change(): return False
         try:
             from .migration import prepare
             migrated=prepare(Path(root).resolve(),self) if create is None else False
@@ -456,10 +469,21 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.cat=cat
         self.history.clear()
         self.history_label()
+        cat.before_move=self.board.flush
         cat.on_move=self.record_move
         cat.watcher=self.watcher
         self.current_recipe=None
         self.recipe_stamp=None
+        self.recipe_bytes=None
+        preview=self.center.widget(2)
+        if preview:
+            self.center.removeWidget(preview)
+            preview.deleteLater()
+        for doc in self.board.documents.values(): doc.deleteLater()
+        self.board.documents.clear()
+        self.board.unlinked.clear()
+        self.board.saved=None
+        if self.board.extended: self.board.restore_state()
         self.layers.clear()
         self.cfg=pl.defaults.copy()
         self.guides.reload()
@@ -484,7 +508,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
     def folder_for(self,item):
         if not item or item.data(0,BIN): return self.cat.root
         path=Path(item.toolTip(0))
-        return path.parent if item.data(0,Qt.UserRole) or item.data(0,Qt.UserRole+1) else path
+        return path.parent if item.data(0,Qt.UserRole) or item.data(0,Qt.UserRole+1) or item.data(0,ASSET) else path
 
     def new_folder(self,checked=False,parent=None):
         if not self.finish_meta(): return
@@ -526,9 +550,9 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         self.rescan(changes,force=True)
         if folder in self.nodes: self.nodes[folder].setExpanded(True)
         first=next(iter(plans.values()))
-        item=self.nodes.get(self.cat.root/first) or self.items.get(first)
+        item=self.nodes.get(self.cat.root/first) or self.items.get(first) or self.asset_items.get(first)
         if item:
-            if first in self.items:
+            if first in self.items or first in self.asset_items:
                 self.tree.setCurrentItem(item,0,QItemSelectionModel.NoUpdate)
             else:
                 self.tree.setCurrentItem(item)
@@ -549,7 +573,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         except Exception as exc: return self.warn(exc)
         links={key:r['dataset_id'] for key,r in previous[1].items() if 'dataset_id' in r}
         changes=dict(changes)
-        for layer in self.layers:
+        for layer in [l for plot in self.board.plots() for l in plot.layers]:
             key=layer['id']
             if key.startswith('Missing Dataset/'): links[key]=key.split('/')[1]
         for old,new in self.cat.recipe_paths(links).items():
@@ -558,9 +582,12 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             self.meta_rows=self.selected()
             self.show_recipes()
             return
-        for layer in self.layers:
-            layer['id']=changes.get(layer['id'],layer['id'])
-        self.layers=[l for l in self.layers if not l['id'].startswith('.trash/')]
+        for plot in self.board.plots():
+            for layer in plot.layers:
+                layer['id']=changes.get(layer['id'],layer['id'])
+            plot.layers=[l for l in plot.layers if not l['id'].startswith('.trash/')]
+            if plot is not self.active_plot: plot.draw()
+        self.board.refresh_assets(previous[2])
         self.build(selected,expanded)
         active=self.items.get(changes.get(current_key,current_key)) if current_key else self.nodes.get(current_path)
         if active is None: active=self.nodes.get(self.cat.root)
@@ -593,6 +620,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
             node.setIcon(0,file_icon)
             node.setToolTip(0,str(path))
             self.items[key]=node
+        self.populate_assets()
         # Keep the complete plans subtree just above the recycle bin.
         root=self.nodes[self.cat.root]
         plans=self.nodes.get(self.cat.recipes)
@@ -664,6 +692,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                 menu.addAction('在资源管理器中打开',self.reveal)
                 menu.exec(self.tree.viewport().mapToGlobal(pos))
                 return
+            self.asset_menu(menu,item)
             menu.addAction('新建文件夹',lambda:self.new_folder(parent=self.folder_for(item)))
             menu.addAction('在资源管理器中打开',self.reveal)
             menu.addAction('复制完整路径',lambda:QApplication.clipboard().setText(item.toolTip(0)))
@@ -791,7 +820,13 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
         if self.cat and any(not p.is_relative_to(self.cat.root) for p in paths) and not any(p.name=='project.labcraft' or (p/'project.labcraft').is_file() or (p/Catalog.filename).is_file() for p in paths):
             e.setDropAction(Qt.CopyAction)
             e.accept()
-            self.import_data(paths)
+            assets=[p for p in paths if p.suffix.lower() in FORMATS and p.is_file()]
+            if assets:
+                folder=self.folder_for(self.tree.currentItem())
+                if QMessageBox.question(self,'导入素材',f'复制 {len(assets)} 个素材至 {folder}？')==QMessageBox.Yes:
+                    self.add_assets(folder,paths=assets)
+            rest=[p for p in paths if p not in assets]
+            if rest: self.import_data(rest)
             return
         root=paths[0] if paths[0].is_dir() else paths[0].parent
         if any(p!=root and p.parent!=root for p in paths): return self.warn('请拖入一个共同的上级目录')
@@ -857,6 +892,11 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
                     seen.add(id(node))
                     visible.add(Path(node.toolTip(0)))
                     node=node.parent()
+        for key,node in getattr(self,'asset_items',{}).items():
+            match=all(t in key.casefold() for t in terms)
+            node.setHidden(not match)
+            if not match: node.setSelected(False)
+            if match and terms: visible.update((self.cat.root/key).parents)
         for p,node in self.recipe_items.items():
             match=all(t in p.relative_to(self.cat.recipes).with_suffix("").as_posix().casefold() for t in terms)
             node.setHidden(not match)
@@ -871,7 +911,7 @@ class Window(PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,Histo
     def closeEvent(self,event):
         focused=self.focusWidget()
         if focused: focused.clearFocus()
-        if not self.finish_meta() or not self.confirm_plot_exit():
+        if not self.finish_meta() or not self.board.flush() or not self.confirm_plot_exit():
             event.ignore()
             return
         self.timer.stop()

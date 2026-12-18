@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import storage as st
+from . import asset_moves
 
 
 def recover(root, control):
@@ -13,6 +14,7 @@ def recover(root, control):
     data = st.decode(st.checked(root,journal).read_bytes())
     project = st.decode(st.checked(root,control/'project.json').read_bytes())
     committed = project.get('revision') == data['id']
+    asset_moves.recover_plans(root,data.get('plans',{}),committed)
     for a,b,ino in reversed(data['moves']):
         src,dst = [st.checked(root,root/p) for p in (a,b)]
         if committed:
@@ -88,13 +90,19 @@ class Pairs:
                     destinations.add(target)
                     moves.append((source.relative_to(self.root).as_posix(),target.relative_to(self.root).as_posix(),ino))
             journal = self.control/'pair.json'
-            st.atomic(journal,dict(id=revision,moves=[list(m) for m in moves],purge=purge))
+            if journal.exists(): raise ValueError('上次文件操作未完成，请先刷新')
+            plans={} if purge or trash or restore else asset_moves.prepare(self,paths)
+            st.atomic(journal,dict(id=revision,moves=[list(m) for m in moves],purge=purge,plans=plans))
             try:
                 for a,b,ino in moves:
                     source = st.checked(self.root,self.root/a)
                     if source.stat().st_ino!=ino:
                         raise ValueError('源文件已变化')
                     source.rename(st.checked(self.root,self.root/b))
+                asset_moves.update(self.root,plans)
+                for key,entry in plans.items():
+                    if st.digest(st.checked(self.root,self.root/key).read_bytes())!=entry['checksum']:
+                        raise ValueError('方案同时被修改')
                 self.project_raw = st.atomic(self.file,project,self.project_raw)
                 self.project = project
             finally:
