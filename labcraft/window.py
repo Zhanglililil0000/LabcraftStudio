@@ -1148,4 +1148,9 @@ def run():
     window=Window()
     add_language_menu(window, app)
     window.show()
+    if len(sys.argv) > 1:
+        candidate = Path(sys.argv[1])
+        target = candidate.parent if candidate.is_file() else candidate if candidate.is_dir() else None
+        if target is not None:
+            window.open(target)
     return app.exec()

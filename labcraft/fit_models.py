@@ -1,10 +1,16 @@
 """Reviewed models only. Never execute procedure text."""
 from hashlib import sha256
 from pathlib import Path
+import sys
 
 import numpy as np
 
-SOURCE = Path(__file__).with_name("models") / "LorenzianFitting.ipf"
+_MODELS_DIR = (
+    Path(sys._MEIPASS) / "labcraft" / "models"
+    if getattr(sys, "frozen", False)
+    else Path(__file__).with_name("models")
+)
+SOURCE = _MODELS_DIR / "LorenzianFitting.ipf"
 MODEL = "sfg_lor@1"
 CHARGED = "sfg_lor_ChargedInterface@1"
 SOURCES = {MODEL: SOURCE, CHARGED: SOURCE.with_name("LorentzianFitting_ChargedInterface.ipf")}

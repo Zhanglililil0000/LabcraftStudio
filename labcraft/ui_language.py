@@ -3,6 +3,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 import re
+import sys
 
 from PySide6.QtCore import (QCoreApplication, QEvent, QLibraryInfo, QObject, QSettings, QSignalBlocker,
                             QTranslator, Signal)
@@ -23,6 +24,10 @@ def settings():
 
 @lru_cache(maxsize=1)
 def catalog():
+    if getattr(sys, "frozen", False):
+        bundled = Path(sys._MEIPASS) / "labcraft" / "locales" / (TARGET + ".json")
+        if bundled.exists():
+            return json.loads(bundled.read_text(encoding="utf8"))
     path = Path(__file__).with_name("locales") / (TARGET + ".json")
     return json.loads(path.read_text(encoding="utf8"))
 
