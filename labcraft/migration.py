@@ -1,4 +1,5 @@
 """One-way migration of the documented user_version=1 schema."""
+from .ui_language import ui_message, ui_text
 import os
 import shutil
 import sqlite3
@@ -327,11 +328,11 @@ def prepare(root,parent):
     box=QMessageBox(parent)
     try:
         box.setWindowTitle('Storage V2')
-        box.setText(f"即将升级 {root}\n{m['counts']}\n原缺失引用 {len(m['missing'])}，剩余 {space//1048576} MB，写入预检通过。\n"
+        box.setText(ui_message(f"即将升级 {root}\n{m['counts']}\n原缺失引用 {len(m['missing'])}，剩余 {space//1048576} MB，写入预检通过。\n"
                     "保留原始光谱，迁移实验信息、拟合、已保存的信噪比、绘图方案和回收站。"
-                    "验证通过后自动删除已替代的旧管理文件，不保留旧版备份。升级后可能无法用旧版打开。")
-        yes=box.addButton('升级项目',QMessageBox.AcceptRole)
-        box.setDefaultButton(box.addButton('取消',QMessageBox.RejectRole))
+                    "验证通过后自动删除已替代的旧管理文件，不保留旧版备份。升级后可能无法用旧版打开。"))
+        yes=box.addButton(ui_text('升级项目'),QMessageBox.AcceptRole)
+        box.setDefaultButton(box.addButton(ui_text('取消'),QMessageBox.RejectRole))
         box.exec()
         if box.clickedButton()!=yes:
             return None

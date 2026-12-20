@@ -1,4 +1,5 @@
 """Interactive spectrum rendering and linked axes for the main window."""
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 from html import escape
 
@@ -23,7 +24,7 @@ class PlotCanvas:
                 text=f'X  {point.x():.6g}     {side} Y  {point.y():.6g}'
                 if plot in self.right_views:
                     text+=f'     右 Y  {self.right_views[plot].mapSceneToView(pos).y():.6g}'
-                self.statusBar().showMessage(text)
+                self.statusBar().showMessage(ui_message(text))
                 break
 
     def data(self,visible=None):
@@ -41,7 +42,7 @@ class PlotCanvas:
                 pl.check_columns(layer,array.shape[1])
             except ValueError as exc:
                 if visible is None: raise
-                self.statusBar().showMessage(f"已跳过 {layer['id']} · {exc}")
+                self.statusBar().showMessage(ui_message(f"已跳过 {layer['id']} · {exc}"))
                 continue
             if 'fit' in layer:
                 from .fit_models import derived
@@ -53,7 +54,7 @@ class PlotCanvas:
                         residuals[len(paths)]=original[:,y]-array[:,y]
                 except ValueError as exc:
                     if visible is None: raise
-                    self.statusBar().showMessage(f"已跳过 {layer['name']} · {exc}")
+                    self.statusBar().showMessage(ui_message(f"已跳过 {layer['name']} · {exc}"))
                     continue
                 labels=list(labels)
                 labels[layer['y']]=layer['output']
@@ -149,10 +150,11 @@ class PlotCanvas:
         title=self.cfg.get('title','').strip()
         self.chart_title.setText(title)
         self.chart_title.setVisible(bool(title and self.compared()))
-        if self.mode.value(): self.statusBar().showMessage(f'显示 {len(self.compared())} / {len(self.layers)} 个图层')
+        if self.mode.value(): self.statusBar().showMessage(ui_message(f'显示 {len(self.compared())} / {len(self.layers)} 个图层'))
         if not self.compared():
             if reuse: self.graph.clear()
-            self.graph.addLabel(('所有图层已隐藏或缺失' if self.layers else '将左侧光谱拖到这里，或双击文件') if self.cat else '文件  →  新建项目或打开项目',color='#617990',size='14pt')
+            caption=('所有图层已隐藏或缺失' if self.layers else '将左侧光谱拖到这里，或双击文件') if self.cat else '文件  →  新建项目或打开项目'
+            self.graph.addLabel(ui_text(caption),color='#617990',size='14pt').empty_caption=caption
             return
         cfg=self.cfg
         try:
@@ -163,7 +165,8 @@ class PlotCanvas:
                 reuse=False
                 self.graph.clear()
             if not data:
-                self.graph.addLabel("原始数据已变化，请核对光谱列及拟合记录")
+                caption="原始数据已变化，请核对光谱列及拟合记录"
+                self.graph.addLabel(ui_text(caption)).empty_caption=caption
                 return
             sides={row[-1] for row in data}
             vertical=cfg['mode']=='上下并排'
@@ -287,4 +290,4 @@ class PlotCanvas:
                     self.residual_items[visible[j]]=item
             self.balance_panels()
             self.guides.paint_lines()
-        except Exception as exc: self.statusBar().showMessage(str(exc))
+        except Exception as exc: self.statusBar().showMessage(ui_message(str(exc)))

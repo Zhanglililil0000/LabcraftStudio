@@ -1,3 +1,4 @@
+from .ui_language import ui_message, ui_text
 from copy import deepcopy
 from functools import wraps
 import uuid
@@ -52,7 +53,7 @@ class History:
 
     def preferences(self):
         dialog=QDialog(self)
-        dialog.setWindowTitle('首选项')
+        dialog.setWindowTitle(ui_text('首选项'))
         dialog.setMinimumWidth(400)
         layout=QVBoxLayout(dialog)
         tabs=QTabWidget()
@@ -74,7 +75,7 @@ class History:
             help_text=QLabel(tip)
             help_text.setWordWrap(True)
             form.addRow(help_text)
-            tabs.addTab(page,title)
+            tabs.addTab(page,ui_message(title))
         page=QWidget()
         form=QFormLayout(page)
         window=QSpinBox()
@@ -84,12 +85,12 @@ class History:
         factor=QDoubleSpinBox()
         factor.setRange(1.01,100000)
         factor.setValue(self.factor)
-        form.addRow('窗口大小（点）',window)
-        form.addRow('平均值倍数',factor)
-        hint=QLabel('去除宇宙射线 / 异常点。窗口包含中心点，计算均值时排除该点。偶数窗口向上取为奇数。')
+        form.addRow(ui_text('窗口大小（点）'),window)
+        form.addRow(ui_text('平均值倍数'),factor)
+        hint=QLabel(ui_text('去除宇宙射线 / 异常点。窗口包含中心点，计算均值时排除该点。偶数窗口向上取为奇数。'))
         hint.setWordWrap(True)
         form.addRow(hint)
-        tabs.addTab(page,'数据处理')
+        tabs.addTab(page,ui_text('数据处理'))
         values.extend([window,factor])
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
         buttons.accepted.connect(dialog.accept)
@@ -100,7 +101,7 @@ class History:
             limit,steps,thumbs,layers,size,factor=[f.value() for f in values]
             if self.cat and limit<len(self.bin_items):
                 from PySide6.QtWidgets import QMessageBox
-                if QMessageBox.question(self,'永久清理',f'将永久清理 {len(self.bin_items)-limit} 个最早移入的文件，继续？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+                if QMessageBox.question(self,ui_text('永久清理'),ui_message(f'将永久清理 {len(self.bin_items)-limit} 个最早移入的文件，继续？'),QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
                 self.bin_limit=limit
                 self.trim_bin()
                 self.rescan(force=True)
@@ -144,7 +145,7 @@ class History:
 
     def history_label(self):
         self.undo_action.setEnabled(bool(self.history))
-        self.undo_action.setToolTip('撤回 '+(self.history[-1][0] if self.history else '')+'  Ctrl+Z')
+        self.undo_action.setToolTip(ui_text('撤回')+' '+(ui_text(self.history[-1][0]) if self.history else '')+'  Ctrl+Z')
 
     def undo(self):
         from PySide6.QtWidgets import QPlainTextEdit
@@ -172,7 +173,7 @@ class History:
                 self.restore_view(ranges)
             self.history.pop()
             self.history_label()
-            self.statusBar().showMessage('已撤回 · '+label,3500)
+            self.statusBar().showMessage(ui_message('已撤回 · '+label),3500)
         except Exception as exc:
             self.warn(f'无法撤回 {label}：{exc}')
         finally:

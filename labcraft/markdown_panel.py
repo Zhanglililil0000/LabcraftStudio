@@ -1,4 +1,5 @@
 """Markdown editing with one buffer per local path and optimistic writes."""
+from .ui_language import ui_message, ui_text
 import codecs
 import os
 from pathlib import Path
@@ -114,7 +115,7 @@ class Session(QObject):
         except (ValueError,OSError) as exc:
             self.error=str(exc)
             self.status.emit('未保存 · 处理冲突')
-            self.board.host.statusBar().showMessage(f'{self.path.name} 保存失败，请点击文档的“处理”按钮。{exc}')
+            self.board.host.statusBar().showMessage(ui_message(f'{self.path.name} 保存失败，请点击文档的“处理”按钮。{exc}'))
             return False
         finally:
             if tmp is not None: tmp.unlink(missing_ok=True)
@@ -133,21 +134,21 @@ class Session(QObject):
         if self.flush(): return
         dlg=QMessageBox(self.board)
         try:
-            dlg.setWindowTitle('文档未保存')
-            dlg.setText(self.error)
+            dlg.setWindowTitle(ui_text('文档未保存'))
+            dlg.setText(ui_message(self.error))
             try:
                 import difflib
                 raw=self.path.read_bytes().decode('utf-8-sig')
-                dlg.setDetailedText('\n'.join(difflib.unified_diff(raw.splitlines(),
-                    self.doc.toPlainText().splitlines(),'磁盘','编辑器',lineterm='')))
+                dlg.setDetailedText(ui_message('\n'.join(difflib.unified_diff(raw.splitlines(),
+                    self.doc.toPlainText().splitlines(),'磁盘','编辑器',lineterm=''))))
             except (OSError,ValueError): pass
-            copy=dlg.addButton('另存副本',QMessageBox.ActionRole)
-            reload=dlg.addButton('放弃草稿并重载',QMessageBox.DestructiveRole)
+            copy=dlg.addButton(ui_text('另存副本'),QMessageBox.ActionRole)
+            reload=dlg.addButton(ui_text('放弃草稿并重载'),QMessageBox.DestructiveRole)
             dlg.setDefaultButton(dlg.addButton(QMessageBox.Cancel))
             dlg.exec()
             if dlg.clickedButton()==reload: self.load()
             elif dlg.clickedButton()==copy:
-                name=QFileDialog.getSaveFileName(self.board,'另存副本','','Markdown (*.md)')[0]
+                name=QFileDialog.getSaveFileName(self.board,ui_text('另存副本'),'','Markdown (*.md)')[0]
                 if name: self.save_copy(Path(name))
         except (OSError,ValueError) as exc:
             self.board.host.warn(exc)
@@ -214,7 +215,7 @@ class MarkdownPanel(QWidget):
         disconnect_panel(self.connections)
 
     def status_changed(self,_):
-        try: self.save_button.setText('处理' if self.session.error else '保存')
+        try: self.save_button.setText(ui_message('处理' if self.session.error else '保存'))
         except RuntimeError: self.detach()
 
     def switch(self):
@@ -232,7 +233,7 @@ class MarkdownPanel(QWidget):
                                                 QTextDocument.MarkdownNoHTML)
             self.reader.document().size()
             if self.reader.document().missing:
-                self.board.host.statusBar().showMessage('笔记中有图片无法加载，请检查相对路径',6000)
+                self.board.host.statusBar().showMessage(ui_text('笔记中有图片无法加载，请检查相对路径'),6000)
             bar.setValue(old)
         except RuntimeError:
             self.detach()

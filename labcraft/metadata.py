@@ -1,4 +1,5 @@
 """Experiment inspector selection, validation and deferred writes."""
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -29,7 +30,7 @@ class ExperimentInfo:
         return options
 
     def change_kind(self,index):
-        kind=self.fields['kind'][0].itemText(index)
+        kind=self.fields['kind'][0].itemData(index)
         self.queue_meta('kind')
         # Preserve existing and custom polarizations during batch edits.
         self.polarization_options(kind)
@@ -47,10 +48,10 @@ class ExperimentInfo:
 
     def queue_meta(self,key):
         if not self.meta_rows: return
-        self.pending_meta[key]=self.fields[key][1].text().strip()
+        self.pending_meta[key]=(self.fields[key][0].currentData() or '') if key=='kind' else self.fields[key][1].text().strip()
         if key in self.field_actions:
             self.field_actions[key][0].setEnabled(False)
-        self.meta_status.setText('等待保存…')
+        self.meta_status.setText(ui_text('等待保存…'))
         self.meta_timer.start(450)
 
     def flush_meta(self):
@@ -70,7 +71,7 @@ class ExperimentInfo:
             try:
                 self.cat.update(self.meta_rows,changes)
             except Exception as exc:
-                self.meta_status.setText(f'未保存：{exc}')
+                self.meta_status.setText(ui_message(f'未保存：{exc}'))
                 return False
             if any(previous[r['id']]!=r['meta'] for r in self.meta_rows):
                 self.remember('实验信息',inverse=lambda:self.reverse_metadata(previous))
@@ -83,14 +84,14 @@ class ExperimentInfo:
             if keys.intersection(l['id'] for l in self.layers) and changes.keys() & set(self.cfg.get('legend_fields',['pol','sample','concentration'])):
                 self.draw()
         if self.pending_meta:
-            self.meta_status.setText('日期未保存，请填写 YYYY-MM-DD 或清空')
+            self.meta_status.setText(ui_text('日期未保存，请填写 YYYY-MM-DD 或清空'))
             return False
-        self.meta_status.setText(f'已自动保存 · {len(self.meta_rows)} 项')
+        self.meta_status.setText(ui_message(f'已自动保存 · {len(self.meta_rows)} 项'))
         return True
 
     def finish_meta(self):
         if self.flush_meta(): return True
-        self.statusBar().showMessage(self.meta_status.text(),6000)
+        self.statusBar().showMessage(ui_message(self.meta_status.text()),6000)
         self.restore({r['id'] for r in self.meta_rows})
         return False
 
@@ -115,20 +116,21 @@ class ExperimentInfo:
             paths=[recycled]
             record=self.cat.db.execute('select meta from notes where path=?',(os.path.normcase(deleted),)).fetchone()
             if record: metas=[parse_meta(record[0])]
-        name=Path(paths[0]).name if len(paths)==1 else f'已选 {len(paths)} 个文件' if paths else '请选择光谱'
-        self.info.setText(name)
+        name=Path(paths[0]).name if len(paths)==1 else f'已选 {len(paths)} 个文件' if paths else ui_text('请选择光谱')
+        self.info.setProperty('userText',len(paths)==1)
+        self.info.setText(ui_message(name) if len(paths)!=1 else name)
         self.info.setToolTip(chr(10).join(paths))
-        self.meta_status.setText('回收站 · 只读' if recycled else '修改将应用到全部选中项' if len(rows)>1 else '')
+        self.meta_status.setText(ui_message('回收站 · 只读' if recycled else '修改将应用到全部选中项' if len(rows)>1 else ''))
         self.add_field.setEnabled(bool(rows))
         for k,(box,editor,hint) in self.fields.items():
             values={str(m.get(k,'SFG' if k=='kind' else '')) for m in metas}
             if k=='kind':
-                box.setCurrentIndex(box.findText(next(iter(values))) if len(values)==1 else -1)
+                box.setCurrentIndex(box.findData(next(iter(values))) if len(values)==1 else -1)
                 self.polarization_options(editor.text())
             if k=='pol' and len(values)==1:
                 hint=editor.placeholderText()
-            editor.setPlaceholderText('多个值' if len(values)>1 else hint)
-            editor.setText(next(iter(values)) if len(values)==1 else '')
+            editor.setPlaceholderText(ui_text('多个值' if len(values)>1 else hint))
+            if k!='kind': editor.setText(next(iter(values)) if len(values)==1 else '')
             box.setEnabled(bool(rows))
             if k in self.field_actions:
                 action,title=self.field_actions[k]

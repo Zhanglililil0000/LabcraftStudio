@@ -1,4 +1,5 @@
 """Repaint the workspace at physical page coordinates, independent of screen DPI."""
+from .ui_language import ui_message, ui_text
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -103,7 +104,7 @@ def page(board,options,painter,scale,*,svg=False,preview=False):
                 missing=any(l['visible'] and l['id'] not in board.host.cat.files for l in content.layers)
                 if missing or not content.compared():
                     notes.append(f'第 {number} 格缺少可见光谱')
-                    painter.drawText(rect,Qt.AlignCenter,'无可用光谱')
+                    painter.drawText(rect,Qt.AlignCenter,ui_text('无可用光谱'))
                 else:
                     renderer=plot_renderer(content,opt.transparent,rect)
                     renderer.render(painter,rect)
@@ -142,7 +143,7 @@ def page(board,options,painter,scale,*,svg=False,preview=False):
                 else: doc.drawContents(painter,QRectF(0,0,rect.width(),rect.height()))
             else:
                 notes.append(f'第 {number} 格素材缺失或无法读取')
-                painter.drawText(rect,Qt.AlignCenter,'素材缺失')
+                painter.drawText(rect,Qt.AlignCenter,ui_text('素材缺失'))
         finally:
             painter.restore()
     if not number: raise ValueError('没有可导出的内容')
@@ -224,11 +225,11 @@ class ExportDialog(QDialog):
     def __init__(self,board):
         super().__init__(board)
         self.board=board
-        self.setWindowTitle('导出工作区')
+        self.setWindowTitle(ui_text('导出工作区'))
         row=QHBoxLayout(self)
         form=QFormLayout()
         row.addLayout(form)
-        self.preview=QLabel('点击预览')
+        self.preview=QLabel(ui_text('点击预览'))
         self.preview.setMinimumSize(480,360)
         self.preview.setAlignment(Qt.AlignCenter)
         row.addWidget(self.preview)
@@ -237,7 +238,9 @@ class ExportDialog(QDialog):
                                 ('format','格式',['PDF','SVG','PNG','JPG']),
                                 ('numbering','编号',['(a)','A','1','无'])]:
             field=QComboBox()
-            field.addItems(items)
+            field.setProperty('localizedChoices',True)
+            for item in items:
+                field.addItem(ui_text(item),item)
             self.fields[key]=field
             form.addRow(title,field)
         for key,title,lo,hi in [('width','宽度 mm',10,1200),('height','高度 mm',10,1200),
@@ -252,12 +255,12 @@ class ExportDialog(QDialog):
                           ('crop','允许裁剪超长笔记'),('placeholders','允许缺失内容占位')]:
             self.fields[key]=QCheckBox(title)
             form.addRow(self.fields[key])
-        note=QLabel('SVG 中放大裁切的图片和超长笔记将局部转为位图。导出前保存笔记原文。')
+        note=QLabel(ui_text('SVG 中放大裁切的图片和超长笔记将局部转为位图。导出前保存笔记原文。'))
         note.setWordWrap(True)
         note.setMaximumWidth(260)
         form.addRow(note)
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
-        buttons.addButton('预览',QDialogButtonBox.ActionRole).clicked.connect(self.show_preview)
+        buttons.addButton(ui_text('预览'),QDialogButtonBox.ActionRole).clicked.connect(self.show_preview)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -265,7 +268,7 @@ class ExportDialog(QDialog):
     def options(self):
         values={k:v.value() if isinstance(v,QSpinBox) else v.isChecked()
                 for k,v in self.fields.items() if not isinstance(v,QComboBox)}
-        label=self.fields['numbering'].currentText()
+        label=self.fields['numbering'].currentData()
         return Options(**values,current=bool(self.fields['scope'].currentIndex()),
                        numbering='' if label=='无' else label)
 
@@ -273,17 +276,17 @@ class ExportDialog(QDialog):
         try:
             image,notes=preview_image(self.board,self.options())
             self.preview.setPixmap(QPixmap.fromImage(image))
-            if notes: QMessageBox.information(self,'预览提示','\n'.join(notes))
-        except Exception as exc: QMessageBox.warning(self,'预览失败',str(exc))
+            if notes: QMessageBox.information(self,ui_text('预览提示'),ui_message('\n'.join(notes)))
+        except Exception as exc: QMessageBox.warning(self,ui_text('预览失败'),ui_message(str(exc)))
 
     def save(self):
         fmt=self.fields['format'].currentText().lower()
-        name=QFileDialog.getSaveFileName(self,'导出为新文件','',f'{fmt.upper()} (*.{fmt})')[0]
+        name=QFileDialog.getSaveFileName(self,ui_text('导出为新文件'),'',ui_message(f'{fmt.upper()} (*.{fmt})'))[0]
         if not name: return
         path=Path(name if name.lower().endswith('.'+fmt) else name+'.'+fmt)
         try:
             export(self.board,path,self.options())
             self.board.host.record_output(path)
-            self.board.host.statusBar().showMessage('已导出 '+str(path),6000)
+            self.board.host.statusBar().showMessage(ui_message('已导出 '+str(path)),6000)
             self.accept()
-        except Exception as exc: QMessageBox.warning(self,'导出失败',str(exc))
+        except Exception as exc: QMessageBox.warning(self,ui_text('导出失败'),ui_message(str(exc)))

@@ -1,3 +1,4 @@
+from .ui_language import ui_message, ui_text
 from .history import editing
 from .catalog import parse_meta
 import math
@@ -84,23 +85,24 @@ class Layers:
         self.board.add(self.board.active,{'type':'plot'})
         self.active_plot=self.board.plots()[0]
         self.range_dialog=QDialog(self)
-        self.range_dialog.setWindowTitle('绘图范围')
+        self.range_dialog.setWindowTitle(ui_text('绘图范围'))
         self.range_dialog.setMinimumWidth(410)
         grid=QGridLayout(self.range_dialog)
         self.ranges={}
-        for col,title in enumerate(['坐标轴','下限','上限']): grid.addWidget(QLabel(title),0,col)
+        for col,title in enumerate(['坐标轴','下限','上限']): grid.addWidget(QLabel(ui_text(title)),0,col)
         for row,(key,title) in enumerate([('x','X 轴'),('y','左 Y 轴'),('y2','右 Y 轴')],1):
-            grid.addWidget(QLabel(title),row,0)
+            grid.addWidget(QLabel(ui_text(title)),row,0)
             self.ranges[key]=[]
             for col in [1,2]:
                 field=QLineEdit()
-                field.setPlaceholderText('自动')
+                field.setPlaceholderText(ui_text('自动'))
                 self.ranges[key].append(field)
                 grid.addWidget(field,row,col)
         self.range_error=QLabel()
         grid.addWidget(self.range_error,4,0,1,3)
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.Reset)
-        buttons.button(QDialogButtonBox.Reset).setText('全部自动')
+        buttons.button(QDialogButtonBox.Reset).setProperty('fixedCaption','全部自动')
+        buttons.button(QDialogButtonBox.Reset).setText(ui_text('全部自动'))
         buttons.button(QDialogButtonBox.Reset).clicked.connect(lambda:[b.clear() for pair in self.ranges.values() for b in pair])
         buttons.accepted.connect(self.set_ranges)
         buttons.rejected.connect(self.range_dialog.reject)
@@ -114,13 +116,13 @@ class Layers:
         right=QSplitter(Qt.Vertical)
         top=QTabWidget()
         self.info_tabs=top
-        top.addTab(scroll,'实验信息')
+        top.addTab(scroll,ui_text('实验信息'))
         from .fit_panel import FitPanel
         self.fits=FitPanel(self)
-        top.addTab(self.fits,'拟合结果')
+        top.addTab(self.fits,ui_text('拟合结果'))
         from .snr import SNRPanel
         self.snr=SNRPanel(self)
-        top.addTab(self.snr,'信噪比')
+        top.addTab(self.snr,ui_text('信噪比'))
         top.currentChanged.connect(self.snr.refresh)
         right.addWidget(top)
         self.tabs=QTabWidget()
@@ -136,7 +138,7 @@ class Layers:
         tab=QWidget()
         box=QVBoxLayout(tab)
         box.setContentsMargins(6,5,6,5)
-        self.tabs.addTab(tab,'图层')
+        self.tabs.addTab(tab,ui_text('图层'))
         tab.setObjectName("layerPanel")
         tab.setStyleSheet("""
             #layerPanel QLabel {padding:1px}
@@ -160,8 +162,8 @@ class Layers:
                 ('↑','上移图层',lambda:self.shift(-1)),('↓','下移图层',lambda:self.shift(1)),
                 ('移除','移除当前图层 (Delete)',self.remove_layer),('清空','移除所有图层',self.clear_layers)]:
             btn=QToolButton()
-            btn.setText(label)
-            btn.setToolTip(tip)
+            btn.setText(ui_text(label))
+            btn.setToolTip(ui_text(tip))
             btn.clicked.connect(fn)
             actions.addWidget(btn)
             self.layer_tools.append(btn)
@@ -195,11 +197,11 @@ class Layers:
         self.x,self.y=QComboBox(),QComboBox()
         self.color=QPushButton()
         self.color.setFixedSize(28,24)
-        self.color.setToolTip('更改曲线颜色')
-        self.color.setAccessibleName('曲线颜色')
+        self.color.setToolTip(ui_text('更改曲线颜色'))
+        self.color.setAccessibleName(ui_text('曲线颜色'))
         self.color.clicked.connect(self.choose_color)
         self.styleBox=QComboBox()
-        self.styleBox.addItems(['实线','虚线','点线','点划线'])
+        self.styleBox.addItems([ui_text(item) for item in ['实线','虚线','点线','点划线']])
         self.widthBox=QDoubleSpinBox()
         self.widthBox.setRange(.1,20)
         self.widthBox.setSingleStep(.2)
@@ -207,11 +209,11 @@ class Layers:
         for i,widget in enumerate([QLabel('X'),self.x,QLabel('Y'),self.y]):
             grid.addWidget(widget,0,i)
         self.sideBox=QComboBox()
-        self.sideBox.addItems(['左 Y 轴','右 Y 轴'])
+        self.sideBox.addItems([ui_text(item) for item in ['左 Y 轴','右 Y 轴']])
         self.sideBox.currentIndexChanged.connect(self.set_side)
-        self.styleBox.setToolTip('线型')
-        self.widthBox.setToolTip('线宽')
-        self.sideBox.setToolTip('纵坐标轴')
+        self.styleBox.setToolTip(ui_text('线型'))
+        self.widthBox.setToolTip(ui_text('线宽'))
+        self.sideBox.setToolTip(ui_text('纵坐标轴'))
         self.widthBox.setMinimumWidth(76)
         for widget,stretch in [(self.color,0),(self.styleBox,1),(self.widthBox,1),(self.sideBox,1)]:
             style.addWidget(widget,stretch)
@@ -221,7 +223,7 @@ class Layers:
         self.transform={}
         for key,title,row,col in [('scale','倍率',1,0),('offset','偏移',1,2)]:
             field=QLineEdit()
-            grid.addWidget(QLabel(title),row,col)
+            grid.addWidget(QLabel(ui_text(title)),row,col)
             grid.addWidget(field,row,col+1)
             field.editingFinished.connect(self.set_style)
             self.transform[key]=field
@@ -229,17 +231,17 @@ class Layers:
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.currentIndexChanged.connect(self.set_style)
         self.widthBox.valueChanged.connect(self.set_style)
-        self.residual_toggle=QCheckBox('显示残差')
+        self.residual_toggle=QCheckBox(ui_text('显示残差'))
         self.residual_mode=QComboBox()
-        self.residual_mode.addItems(['残差叠加','残差分行'])
-        self.residual_mode.setToolTip('所有已勾选的拟合共用纵轴尺度。左右并排时各列独立显示。')
-        self.residual_toggle.setToolTip('在主图上方显示实验值 − 拟合值，使用原始强度')
+        self.residual_mode.addItems([ui_text(item) for item in ['残差叠加','残差分行']])
+        self.residual_mode.setToolTip(ui_text('所有已勾选的拟合共用纵轴尺度。左右并排时各列独立显示。'))
+        self.residual_toggle.setToolTip(ui_text('在主图上方显示实验值 − 拟合值，使用原始强度'))
         options=QHBoxLayout()
         options.setSpacing(5)
         controls.addLayout(options)
         self.details_button=QToolButton()
-        self.details_button.setText('数据与变换')
-        self.details_button.setToolTip('选择 X、Y 列，设置倍率与偏移')
+        self.details_button.setText(ui_text('数据与变换'))
+        self.details_button.setToolTip(ui_text('选择 X、Y 列，设置倍率与偏移'))
         self.details_button.setCheckable(True)
         self.details_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.details_button.setArrowType(Qt.RightArrow)
@@ -261,13 +263,13 @@ class Layers:
         for k,label in [('title','图表标题'),('x','横轴'),('xu','单位'),('y','左 Y 轴'),('yu','左轴单位'),('y2','右 Y 轴'),('y2u','右轴单位')]:
             field=QLineEdit(self.cfg[k])
             self.axes[k]=field
-            form.addRow(label,field)
+            form.addRow(ui_text(label),field)
             field.editingFinished.connect(self.axis_changed)
-        self.tabs.addTab(axes,'坐标轴')
-        self.tabs.addTab(self.guides,'辅助线与文本')
+        self.tabs.addTab(axes,ui_text('坐标轴'))
+        self.tabs.addTab(self.guides,ui_text('辅助线与文本'))
         from .legend import LegendPanel
         self.legend_panel=LegendPanel(self)
-        self.tabs.addTab(self.legend_panel,'图例')
+        self.tabs.addTab(self.legend_panel,ui_text('图例'))
         self.edit_layer(-1)
         return right
 
@@ -279,7 +281,7 @@ class Layers:
     @editing('绘图区字号')
     def edit_plot_fonts(self):
         dialog=QDialog(self)
-        dialog.setWindowTitle('绘图区字号')
+        dialog.setWindowTitle(ui_text('绘图区字号'))
         form=QFormLayout(dialog)
         fields={}
         for key,label in [('title','图表标题'),('axis','坐标轴标题与单位'),('ticks','坐标刻度'),
@@ -289,9 +291,9 @@ class Layers:
             field.setRange(6,36)
             field.setSuffix(' pt')
             field.setValue(pl.fonts(self.cfg)[key])
-            form.addRow(label,field)
+            form.addRow(ui_text(label),field)
             fields[key]=field
-        form.addRow(QLabel('应用于当前绘图和图片导出。图内说明文本保留各自字号。'))
+        form.addRow(QLabel(ui_text('应用于当前绘图和图片导出。图内说明文本保留各自字号。')))
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
         form.addRow(buttons)
         previous=self.cfg.get('fonts')
@@ -328,7 +330,7 @@ class Layers:
 
     def edit_ranges(self):
         self.sync_ranges()
-        self.range_error.setText('上下限同时留空时自动调整')
+        self.range_error.setText(ui_text('上下限同时留空时自动调整'))
         self.range_dialog.exec()
 
     @editing('绘图范围')
@@ -340,7 +342,7 @@ class Layers:
                 cfg[k+'r']=','.join(values) if any(values) else ''
                 pl.limits(cfg,k)
         except ValueError:
-            return self.range_error.setText('请填写递增的数字上下限，或同时留空')
+            return self.range_error.setText(ui_text('请填写递增的数字上下限，或同时留空'))
         self.cfg=cfg
         self.range_dialog.accept()
         self.draw()
@@ -357,7 +359,7 @@ class Layers:
         try:
             keys=[p.resolve().relative_to(self.cat.root).as_posix() for p in paths]
         except (ValueError,OSError,RuntimeError):
-            return self.statusBar().showMessage('请拖入当前项目内的光谱')
+            return self.statusBar().showMessage(ui_text('请拖入当前项目内的光谱'))
         self.add_layers(keys)
 
     def add_selected(self):
@@ -369,7 +371,7 @@ class Layers:
         key=self.layers[i]['id']
         node=self.items.get(key)
         if node is None:
-            return self.statusBar().showMessage('原始光谱缺失，请检查项目文件',4500)
+            return self.statusBar().showMessage(ui_text('原始光谱缺失，请检查项目文件'),4500)
         if self.search.text(): self.search.clear()
         parent=node.parent()
         while parent:
@@ -391,7 +393,7 @@ class Layers:
     def add_layers(self,keys,name=None):
         if self.active_plot is self.idle_plot and not self.board.target_plot(): return
         if len(self.layers)+len(keys)>self.max_layers:
-            self.statusBar().showMessage(f'图层上限为 {self.max_layers}，可在“编辑 → 首选项”调整。此次未添加。',6500)
+            self.statusBar().showMessage(ui_message(f'图层上限为 {self.max_layers}，可在“编辑 → 首选项”调整。此次未添加。'),6500)
             return
         errors=[]
         for key in keys:
@@ -408,12 +410,12 @@ class Layers:
         if keys and len(errors)<len(keys): self.mode.setValue(1)
         self.tabs.setCurrentIndex(0)
         self.render_layers(len(self.layers)-1)
-        if errors: self.statusBar().showMessage(errors[0])
+        if errors: self.statusBar().showMessage(ui_message(errors[0]))
 
     @editing('曲线色系')
     def choose_palette(self):
         if not self.layers:
-            self.statusBar().showMessage('请先添加图层',3000)
+            self.statusBar().showMessage(ui_text('请先添加图层'),3000)
             return
         dialog=PaletteDialog(self)
         if dialog.exec():
@@ -450,7 +452,7 @@ class Layers:
                 text+=f"  ·  {column}"
             item=QListWidgetItem(QIcon(icon),f"{side}  {text}",self.stack)
             item.setSizeHint(QSize(1,max(28,self.stack.fontMetrics().height()+10)))
-            item.setToolTip(f"{text}\n{key}\n{detail} · 双击定位源光谱")
+            item.setToolTip(ui_message(f"{text}\n{key}\n{detail} · 双击定位源光谱"))
             item.setCheckState(Qt.Checked if layer['visible'] else Qt.Unchecked)
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
         self.stack.setCurrentRow(min(index,len(self.layers)-1))
@@ -501,7 +503,7 @@ class Layers:
         self.draw()
 
     def edit_layer(self,i):
-        self.layer_count.setText(f'图层 {len(self.layers)}')
+        self.layer_count.setText(ui_text('图层') + f' {len(self.layers)}')
         for button,enabled in zip(self.layer_tools,(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
             button.setEnabled(enabled)
         self.editor.setVisible(i>=0)
@@ -519,7 +521,7 @@ class Layers:
             layer=self.layers[i]
             mode=layer.get('x_mode','raw')
             caption={'raw':'原始列','raman':f"拉曼位移 · {layer.get('laser_nm')} nm",'wavenumber':'绝对波数'}
-            self.x_conversion.setText('横坐标变换 · '+caption.get(mode,'未知')+'…')
+            self.x_conversion.setText(ui_text('横坐标变换 · ')+ui_message(caption.get(mode,'未知'))+'…')
             self.color.setStyleSheet('background:'+layer['color']+';border:1px solid #adbfcb;border-radius:4px')
             self.sideBox.setCurrentIndex(int(layer.get("side")=="right"))
             self.styleBox.setCurrentIndex(pl.STYLES.index(pl.line_style(layer)))
@@ -528,15 +530,16 @@ class Layers:
             labels=read(self.cat.path(self.cat.files[layer['id']]))[0]
             for k,b in [('x',self.x),('y',self.y)]:
                 b.setEnabled('fit' not in layer)
+                b.setProperty('userItems',True)
                 b.addItems(labels)
                 b.setCurrentIndex(layer[k] if 0<=layer[k]<len(labels) else -1)
             if min(self.x.currentIndex(),self.y.currentIndex())<0:
-                self.statusBar().showMessage('光谱列号超出范围，请重新选择 X、Y 列')
+                self.statusBar().showMessage(ui_text('光谱列号超出范围，请重新选择 X、Y 列'))
             elif 'fit' in layer:
-                self.y.setItemText(layer['y'],layer['output'])
+                self.y.setItemText(layer['y'],ui_text(layer['output']))
         except Exception as exc:
             self.editor.setEnabled(False)
-            self.statusBar().showMessage(str(exc))
+            self.statusBar().showMessage(ui_message(str(exc)))
         finally: self.updating=False
 
     def set_x_display(self,title,unit,limits):
@@ -556,19 +559,19 @@ class Layers:
         row=self.cat.files[layer['id']]
         meta=parse_meta(row['meta'])
         dialog=QDialog(self)
-        dialog.setWindowTitle('横坐标变换')
+        dialog.setWindowTitle(ui_text('横坐标变换'))
         form=QFormLayout(dialog)
         modes=['raw','raman','wavenumber']
         choice=QComboBox()
-        choice.addItems(['原始列','波长 (nm) → 拉曼位移 (cm⁻¹)','波长 (nm) → 绝对波数 (cm⁻¹)'])
+        choice.addItems([ui_text(item) for item in ['原始列','波长 (nm) → 拉曼位移 (cm⁻¹)','波长 (nm) → 绝对波数 (cm⁻¹)']])
         choice.setCurrentIndex(modes.index(layer.get('x_mode','raw')))
         laser=QLineEdit(str(layer.get('laser_nm',meta.get('excitation',''))))
-        form.addRow('X 列',QLabel(self.x.currentText()))
-        form.addRow('显示方式',choice)
-        form.addRow('激发波长 (nm)',laser)
+        form.addRow(ui_text('X 列'),QLabel(self.x.currentText()))
+        form.addRow(ui_text('显示方式'),choice)
+        form.addRow(ui_text('激发波长 (nm)'),laser)
         laser.setEnabled(choice.currentIndex()==1)
         choice.currentIndexChanged.connect(lambda k:laser.setEnabled(k==1))
-        form.addRow(QLabel('仅变换当前图层。请确保叠加曲线使用相同坐标。'))
+        form.addRow(QLabel(ui_text('仅变换当前图层。请确保叠加曲线使用相同坐标。')))
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -584,7 +587,7 @@ class Layers:
                     pl.check_columns(layer,array.shape[1])
                     pl.transform_x(array[:,layer['x']],settings)
                 except (ValueError,OSError) as exc:
-                    QMessageBox.warning(self,'请检查波长或 X 列',str(exc))
+                    QMessageBox.warning(self,ui_text('请检查波长或 X 列'),ui_message(str(exc)))
                     continue
                 if mode==layer.get('x_mode','raw') and settings.get('laser_nm')==layer.get('laser_nm'):
                     return
@@ -638,9 +641,9 @@ class Layers:
         if self.updating or i<0: return
         if min(self.x.currentIndex(),self.y.currentIndex())<0: return
         try: values={k:float(b.text()) for k,b in self.transform.items()}
-        except ValueError: return self.statusBar().showMessage('倍率和偏移需要数字')
+        except ValueError: return self.statusBar().showMessage(ui_text('倍率和偏移需要数字'))
         if not all(map(math.isfinite,values.values())):
-            return self.statusBar().showMessage('倍率和偏移需要有限数值')
+            return self.statusBar().showMessage(ui_text('倍率和偏移需要有限数值'))
         data_changed=self.layers[i]['x']!=self.x.currentIndex() or any(self.layers[i][k]!=v for k,v in values.items())
         changed=self.layers[i]['y']!=self.y.currentIndex()
         self.layers[i].update(values,x=self.x.currentIndex(),y=self.y.currentIndex(),

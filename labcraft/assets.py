@@ -1,4 +1,5 @@
 """Ordinary project files, never spectrum identities."""
+from .ui_language import ui_message, ui_text
 import os
 from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
@@ -81,7 +82,7 @@ class AssetActions:
             return []
         folder = folder or self.folder_for(self.tree.currentItem())
         if markdown:
-            name, ok = QInputDialog.getText(self,'新建 Markdown','文档名称')
+            name, ok = QInputDialog.getText(self,ui_text('新建 Markdown'),ui_text('文档名称'))
             if not ok or not name.strip():
                 return []
             name = name.strip()
@@ -90,7 +91,7 @@ class AssetActions:
             jobs = [(name,None)]
         else:
             if paths is None:
-                paths = map(Path,QFileDialog.getOpenFileNames(self,'复制素材到 '+str(folder),'',FILTER)[0])
+                paths = map(Path,QFileDialog.getOpenFileNames(self,ui_message('复制素材到 '+str(folder)),'',ui_message(FILTER))[0])
             jobs = [(p.name,p) for p in paths]
         created = []
         for name, source in jobs:
@@ -111,12 +112,12 @@ class AssetActions:
             return
         key = item.data(0,ASSET)
         if key:
-            menu.addAction('在分析面板中打开', lambda:self.board.open_asset(key))
+            menu.addAction(ui_text('在分析面板中打开'), lambda:self.board.open_asset(key))
             def open_file():
                 try:
                     QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolve(self.cat.root,key))))
                 except (ValueError,OSError) as exc:
                     self.warn(exc)
-            menu.addAction('使用系统程序打开', open_file)
-        menu.addAction('导入素材…',lambda:self.add_assets(folder))
-        menu.addAction('新建 Markdown…',lambda:self.add_assets(folder,markdown=True))
+            menu.addAction(ui_text('使用系统程序打开'), open_file)
+        menu.addAction(ui_text('导入素材…'),lambda:self.add_assets(folder))
+        menu.addAction(ui_text('新建 Markdown…'),lambda:self.add_assets(folder,markdown=True))

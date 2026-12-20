@@ -1,5 +1,6 @@
 """One live pyqtgraph scene per plot. Only the editor controls are shared."""
 from copy import deepcopy
+from .ui_language import ui_message
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget,QLabel,QVBoxLayout
 from .canvas import PlotCanvas
@@ -28,6 +29,7 @@ class PlotPanel(PlotCanvas,QWidget):
         self.graph.dropped.connect(lambda paths:board.drop(key,paths))
         self.graph.scene().sigMouseMoved.connect(self.position)
         self.chart_title=QLabel()
+        self.chart_title.setProperty('userText',True)
         self.chart_title.setTextFormat(Qt.PlainText)
         self.chart_title.setAlignment(Qt.AlignCenter)
         self.chart_title.setWordWrap(True)
@@ -99,12 +101,12 @@ class PlotEditor:
         self.snr.setEnabled(plot)
         self.tabs.setVisible(plot and bool(self.mode.value()))
         self.asset_info.setVisible(not plot and bool(self.mode.value()))
-        self.asset_info.setText(frame.title.text()+'\n'+frame.spec.get('path',''))
+        self.asset_info.setText(ui_message(frame.title.text()+'\n'+frame.spec.get('path','')))
         if frame.spec['type']=='image' and hasattr(frame.content,'bounds'):
             bounds=frame.content.bounds
-            self.asset_info.setText(self.asset_info.text()+f'\n{bounds.width():g} × {bounds.height():g}\n滚轮缩放 · 拖动平移 · 双击适配')
+            self.asset_info.setText(ui_message(self.asset_info.text()+f'\n{bounds.width():g} × {bounds.height():g}\n滚轮缩放 · 拖动平移 · 双击适配'))
         if frame.spec['type']=='markdown' and hasattr(frame.content,'session'):
-            self.asset_info.setText(self.asset_info.text()+'\n直接编辑原文 · 停止输入后自动保存')
+            self.asset_info.setText(ui_message(self.asset_info.text()+'\n直接编辑原文 · 停止输入后自动保存'))
         previous=self.recording_blocked
         self.recording_blocked=True
         try:
