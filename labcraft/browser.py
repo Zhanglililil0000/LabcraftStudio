@@ -6,10 +6,11 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThreadPool, QSize, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QDesktopServices
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QListWidget,
     QListWidgetItem, QListView, QTableView, QStackedWidget, QTabWidget, QSlider,
     QToolButton, QMenu, QInputDialog, QPlainTextEdit)
 from .spectra import Bus, Thumb, read
+from .theme import theme_tokens
 
 BIN=Qt.UserRole+2
 
@@ -19,10 +20,7 @@ class Switch(QSlider):
         super().__init__(Qt.Horizontal)
         self.setRange(0,1)
         self.setFixedSize(54,26)
-        self.setStyleSheet("""
-            QSlider::groove:horizontal {height:22px;background:#16778a;border-radius:11px}
-            QSlider::handle:horizontal {width:18px;background:white;border-radius:9px;margin:2px}
-        """)
+        self.setObjectName("modeSwitch")
 
     def mousePressEvent(self,event):
         self.setValue(int(event.position().x()>=self.width()/2))
@@ -65,24 +63,43 @@ class Browser(QWidget):
         self.bus.ready.connect(self.thumb)
         self.generation=0
         layout=QVBoxLayout(self)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(0)
+        card=QFrame(self)
+        card.setObjectName("sidebarCard")
+        card_box=QVBoxLayout(card)
+        card_box.setContentsMargins(0,0,0,0)
+        card_box.setSpacing(0)
+        layout.addWidget(card,1)
+
+        head_bar=QFrame(card)
+        head_bar.setObjectName("cardHeader")
+        header=QHBoxLayout(head_bar)
+        header.setContentsMargins(12,9,10,9)
+        header.setSpacing(8)
         self.title=QLabel(ui_text('打开项目后，选择文件夹浏览光谱'))
+        self.title.setObjectName("cardTitle")
         self.title.setTextFormat(Qt.PlainText)
         self.title.setWordWrap(True)
-        header=QHBoxLayout()
         self.back=QToolButton()
         self.back.setText(ui_text('‹ 返回缩略图'))
         self.back.hide()
         self.back.clicked.connect(self.return_gallery)
         header.addWidget(self.back)
         header.addWidget(self.title,1)
-        layout.addLayout(header)
+        card_box.addWidget(head_bar)
         self.entries=[]
         self.more=None
         self.gallery_title=''
 
+        body=QVBoxLayout()
+        body.setContentsMargins(8,8,8,8)
+        body.setSpacing(0)
         self.pages=QStackedWidget()
-        layout.addWidget(self.pages)
+        body.addWidget(self.pages,1)
+        card_box.addLayout(body,1)
         self.gallery=QListWidget()
+        self.gallery.setFrameShape(QFrame.NoFrame)
         self.gallery.setViewMode(QListView.IconMode)
         self.gallery.setMovement(QListView.Static)
         self.gallery.setResizeMode(QListView.Adjust)
@@ -94,11 +111,7 @@ class Browser(QWidget):
         self.gallery.itemSelectionChanged.connect(self.selection)
         self.gallery.itemClicked.connect(self.click)
         self.gallery.itemDoubleClicked.connect(self.enlarge)
-        self.gallery.setStyleSheet("""
-            QListWidget::item {border:2px solid transparent;border-radius:6px;padding:4px}
-            QListWidget::item:hover {background:#edf6fa}
-            QListWidget::item:selected {border-color:#087c93;background:#d9f0f6;color:#12546c}
-        """)
+        self.gallery.setObjectName("galleryList")
         self.gallery.setContextMenuPolicy(Qt.CustomContextMenu)
         self.gallery.customContextMenuRequested.connect(self.context)
         self.pages.addWidget(self.gallery)
@@ -219,10 +232,11 @@ class Browser(QWidget):
 
     def translate_more(self):
         if self.more:
+            tokens=theme_tokens()
             tile=QPixmap(196,110)
-            tile.fill(QColor('#e4f3f7'))
+            tile.fill(QColor(tokens['bg_card_subtle']))
             painter=QPainter(tile)
-            painter.setPen(QColor('#086984'))
+            painter.setPen(QColor(tokens['accent_text']))
             font=painter.font()
             font.setPointSize(13)
             font.setBold(True)
@@ -285,8 +299,10 @@ class Browser(QWidget):
             self.plot.clear()
             self.plot.setLabel('bottom',labels[0])
             self.plot.setLabel('left',labels[1] if len(labels)==2 else 'Intensity')
+            tokens=theme_tokens()
+            palette=['#4ca3ff','#ffa21f','#c084fc','#34d399'] if tokens['is_dark'] else ['#004990','#cb5b23','#8051a4','#148772']
             for i in range(1,min(a.shape[1],9)):
-                c=['#086984','#cb5b23','#8051a4','#148772'][(i-1)%4]
+                c=palette[(i-1)%4]
                 self.plot.plot(a[:,0],a[:,i],pen=pg.mkPen(c,width=1.5),autoDownsample=True)
             self.plot.autoRange()
             self.model.load(labels,a)
@@ -302,27 +318,51 @@ class Browsing:
         self.start_buttons=QWidget()
         row=QHBoxLayout(self.start_buttons)
         row.setContentsMargins(0,0,0,0)
-        from PySide6.QtWidgets import QPushButton
-        for text,fn in [('新建项目',self.new_project),('打开项目',self.choose),('打开文件夹',self.choose_folder)]:
+        from PySide6.QtWidgets import QFrame, QPushButton
+        from .theme import ui_icon
+        for i, (text, fn) in enumerate([('新建项目',self.new_project),('打开项目',self.choose),('打开文件夹',self.choose_folder)]):
             button=QPushButton(ui_text(text))
+            if i == 0:
+                button.setObjectName("primary")
             button.clicked.connect(fn)
             row.addWidget(button)
         nav.addWidget(self.start_buttons)
-        self.mode_panel=QWidget()
+        self.mode_panel=QFrame()
+        self.mode_panel.setObjectName("modeCard")
         row=QHBoxLayout(self.mode_panel)
-        row.setContentsMargins(0,0,0,0)
+        row.setContentsMargins(3,3,3,3)
+        row.setSpacing(3)
         self.mode=Switch()
-        for i,text in enumerate(('浏览','分析')):
+        self.mode.hide()
+        self.mode_buttons=[]
+        from PySide6.QtWidgets import QSizePolicy
+        from .theme import install_hover_tooltips
+        for i,(text,icon_name,tip) in enumerate((
+            ('浏览','layout_grid','浏览模式 (Ctrl+1)'),
+            ('分析','spectrum','分析模式 (Ctrl+2)'),
+        )):
             button=QToolButton()
             button.setText(ui_text(text))
+            button.setIcon(ui_icon(icon_name, 14))
+            button.setIconSize(QSize(14,14))
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.setMinimumHeight(30)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setChecked(i==0)
+            button.setToolTip(ui_text(tip))
             button.clicked.connect(lambda checked=False,v=i:self.mode.setValue(v))
-            row.addWidget(button)
-            if not i: row.addWidget(self.mode)
+            row.addWidget(button, 1)
+            self.mode_buttons.append((button, icon_name))
+        install_hover_tooltips(self.mode_panel)
         nav.addWidget(self.mode_panel)
         self.mode_panel.hide()
         self.mode.valueChanged.connect(self.change_mode)
 
     def change_mode(self,index):
+        for i, (btn, _icon) in enumerate(getattr(self, 'mode_buttons', ())):
+            btn.setChecked(i == int(bool(index)))
         node=self.tree.currentItem()
         if index and node and node.data(0,BIN):
             self.mode.setValue(0)
@@ -330,11 +370,16 @@ class Browsing:
             return
         self.layer_button.setVisible(bool(index))
         self.statusBar().showMessage(ui_message('分析模式' if index else '浏览模式 · 预览不改变图层'))
-        for tool in self.analysis_tools: tool.setVisible(bool(index))
+        from .theme import show_toolbar_labels
+        group_acts = set(getattr(self, '_bar_group_actions', ()))
+        for tool in self.analysis_tools:
+            tool.setVisible(bool(index) and (tool not in group_acts or show_toolbar_labels()))
         self.hint.setText(ui_message(ui_text('拖到绘图区或双击添加图层') if index else ui_text('单击选中 · 双击放大 · 右键分析')))
         self.center.setCurrentIndex(index)
         self.tabs.setVisible(bool(index) and self.active_plot is not self.idle_plot)
         self.asset_info.setVisible(bool(index) and self.active_plot is self.idle_plot)
+        if hasattr(self, 'lower_card'):
+            self.lower_card.setVisible(bool(index))
         if index: self.browser.cancel()
         else: self.preview_current()
 

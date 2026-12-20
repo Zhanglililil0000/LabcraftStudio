@@ -10,13 +10,16 @@ import pyqtgraph as pg
 from . import plotting as pl
 from .spectra import read
 from .palettes import PaletteDialog
+from .theme import theme_tokens
 
 
 def frame_plot(plot):
     # Draw a full frame without introducing extra ticks or changing the linked axes.
-    plot.getViewBox().setBorder(pg.mkPen('#000000', width=1))
+    tokens = theme_tokens()
+    ink = tokens['plot_fg'] if tokens['is_dark'] else '#000000'
+    plot.getViewBox().setBorder(pg.mkPen(ink, width=1))
     for edge in ('left','bottom','right','top'):
-        plot.getAxis(edge).setPen(pg.mkPen('#000000', width=1))
+        plot.getAxis(edge).setPen(pg.mkPen(ink, width=1))
 
 
 class FixedView(pg.ViewBox):
@@ -114,7 +117,16 @@ class Layers:
         self.center.addWidget(self.board)
         split.addWidget(self.center)
         right=QSplitter(Qt.Vertical)
+        right.setChildrenCollapsible(False)
+        self.right_split=right
+
+        info_card=QFrame()
+        info_card.setObjectName('inspectorCard')
+        info_box=QVBoxLayout(info_card)
+        info_box.setContentsMargins(0,0,0,4)
+        info_box.setSpacing(0)
         top=QTabWidget()
+        top.setObjectName('cardTabs')
         self.info_tabs=top
         top.addTab(scroll,ui_text('实验信息'))
         from .fit_panel import FitPanel
@@ -124,14 +136,24 @@ class Layers:
         self.snr=SNRPanel(self)
         top.addTab(self.snr,ui_text('信噪比'))
         top.currentChanged.connect(self.snr.refresh)
-        right.addWidget(top)
+        info_box.addWidget(top,1)
+        right.addWidget(info_card)
+
+        self.lower_card=QFrame()
+        self.lower_card.setObjectName('inspectorCard')
+        lower_box=QVBoxLayout(self.lower_card)
+        lower_box.setContentsMargins(0,0,0,4)
+        lower_box.setSpacing(0)
         self.tabs=QTabWidget()
-        right.addWidget(self.tabs)
+        self.tabs.setObjectName('cardTabs')
+        lower_box.addWidget(self.tabs,1)
         self.asset_info=QLabel()
         self.asset_info.setTextFormat(Qt.PlainText)
         self.asset_info.setWordWrap(True)
+        self.asset_info.setContentsMargins(12,10,12,10)
         self.asset_info.hide()
-        right.addWidget(self.asset_info)
+        lower_box.addWidget(self.asset_info)
+        right.addWidget(self.lower_card)
         right.setMaximumWidth(510)
         split.addWidget(right)
         right.setSizes([265,520])
@@ -140,16 +162,6 @@ class Layers:
         box.setContentsMargins(6,5,6,5)
         self.tabs.addTab(tab,ui_text('图层'))
         tab.setObjectName("layerPanel")
-        tab.setStyleSheet("""
-            #layerPanel QLabel {padding:1px}
-            #layerPanel QToolButton {padding:4px 6px;border-radius:4px;color:#23516a}
-            #layerPanel QToolButton:hover,#layerPanel QToolButton:checked {background:#d9edf3}
-            #layerPanel QToolButton:disabled {color:#93a5b0}
-            #layerPanel QListWidget {padding:2px}
-            #layerPanel QListWidget::item {padding:2px 4px}
-            #layerPanel QComboBox,#layerPanel QLineEdit,#layerPanel QDoubleSpinBox {
-                padding:3px;background:white;border:1px solid #d5dfe7;border-radius:4px}
-        """)
         box.setSpacing(5)
         actions=QHBoxLayout()
         actions.setSpacing(2)
@@ -259,6 +271,9 @@ class Layers:
         box.addWidget(self.editor)
         axes=QWidget()
         form=QFormLayout(axes)
+        form.setVerticalSpacing(4)
+        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.axes={}
         for k,label in [('title','图表标题'),('x','横轴'),('xu','单位'),('y','左 Y 轴'),('yu','左轴单位'),('y2','右 Y 轴'),('y2u','右轴单位')]:
             field=QLineEdit(self.cfg[k])

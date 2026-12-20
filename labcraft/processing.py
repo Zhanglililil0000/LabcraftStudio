@@ -1,4 +1,5 @@
 from .ui_language import ui_message, ui_text
+from .theme import theme_tokens
 import math
 import os
 import re
@@ -216,7 +217,7 @@ class CleanDialog(QDialog):
         layout.addLayout(top)
         title=QLabel(path.name)
         title.setTextFormat(pg.QtCore.Qt.PlainText)
-        title.setStyleSheet('font-size:16px;font-weight:600;color:#18364a')
+        title.setProperty('role','heading')
         top.addWidget(title,1)
         self.compare=QComboBox()
         self.compare.addItems(['前后叠加','仅原始','仅修复后'])
@@ -227,7 +228,12 @@ class CleanDialog(QDialog):
         layout.addLayout(body,1)
         left=QVBoxLayout()
         body.addLayout(left,1)
-        graph=pg.PlotWidget(background='w',enableMenu=False)
+        tokens=theme_tokens()
+        graph=pg.PlotWidget(background=tokens['plot_bg'],enableMenu=False)
+        for axis_name in ('bottom','left'):
+            axis=graph.getAxis(axis_name)
+            axis.setPen(tokens['plot_fg'])
+            axis.setTextPen(tokens['plot_fg'])
         self.graph=graph
         left.addWidget(graph,1)
         left.addWidget(QLabel(ui_text('拖动蓝色选区调整范围    ·    橙色高点    ·    紫色低点    ·    青色修复曲线')))
@@ -235,7 +241,7 @@ class CleanDialog(QDialog):
         graph.hideButtons()
         graph.showGrid(x=True,y=True,alpha=.12)
         self.raw=graph.plot(pen=pg.mkPen('#899bad',width=1.5))
-        self.corrected=graph.plot(pen=pg.mkPen('#007d86',width=1.8))
+        self.corrected=graph.plot(pen=pg.mkPen(tokens['accent_text'] if tokens['is_dark'] else '#007d86',width=1.8))
         self.markers=graph.plot(pen=None,symbol='o',symbolBrush='#db5128',symbolSize=8)
         self.low_markers=graph.plot(pen=None,symbol='t',symbolBrush='#843ec7',symbolSize=10)
         self.region=pg.LinearRegionItem(brush='#3599ed22')
@@ -289,7 +295,7 @@ class CleanDialog(QDialog):
         controls.addWidget(hint)
         self.status=QLabel()
         self.status.setWordWrap(True)
-        self.status.setStyleSheet('background:#e4f3f4;color:#006575;padding:10px;border-radius:5px')
+        self.status.setProperty('role','statusBanner')
         controls.addWidget(self.status)
         controls.addStretch()
         reset=QPushButton(ui_text('重置选区和参数'))
@@ -308,7 +314,7 @@ class CleanDialog(QDialog):
         layout.addLayout(bottom)
         bottom.addWidget(QLabel(ui_text('当前仅预览。确认后将修改原文件，可按 Ctrl+Z 撤回。')),1)
         self.apply=QPushButton(ui_text('确定并写回原文件'))
-        self.apply.setStyleSheet('QPushButton{background:#006d80;color:white;padding:7px 16px;border-radius:5px} QPushButton:disabled{background:#bacbd1}')
+        self.apply.setObjectName("primary")
         cancel=QPushButton(ui_text('取消'))
         for b in (cancel,self.apply):
             b.setAutoDefault(False)

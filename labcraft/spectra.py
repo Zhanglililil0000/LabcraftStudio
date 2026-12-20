@@ -3,6 +3,7 @@ import re
 from functools import lru_cache
 from PySide6.QtCore import QObject, Signal, QRunnable, QPointF
 from PySide6.QtGui import QImage,QPainter,QPen,QColor,QPolygonF
+from .theme import theme_tokens
 
 def read(path):
     st=path.stat()
@@ -49,8 +50,9 @@ class Thumb(QRunnable):
 
     def run(self):
         bus,g,i,path=self.args
+        tokens=theme_tokens()
         image=QImage(320,180,QImage.Format_RGB32)
-        image.fill(QColor('#f7fbfd'))
+        image.fill(QColor(tokens['plot_bg']))
         error=''
         try:
             a=read(path)[1][:,:2]
@@ -60,7 +62,7 @@ class Thumb(QRunnable):
             points=QPolygonF([QPointF(10+300*x,168-155*y) for x,y in a[::max(1,len(a)//1200)]])
             painter=QPainter(image)
             painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(QColor('#086984'),2))
+            painter.setPen(QPen(QColor(tokens['accent_text'] if tokens['is_dark'] else '#004990'),2))
             painter.drawPolyline(points)
             painter.end()
         except Exception as exc: error=str(exc)

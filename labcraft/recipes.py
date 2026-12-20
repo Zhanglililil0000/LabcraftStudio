@@ -14,6 +14,7 @@ from . import workspace_recipe as wr
 from .browser import BIN
 from .catalog import recipe_stem
 from .history import editing
+from .theme import ui_icon
 
 
 class Recipes:
@@ -36,7 +37,7 @@ class Recipes:
                 node.setToolTip(0,str(path))
                 node.setData(0,Qt.UserRole+1,str(path))
                 node.setFlags((node.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
-                node.setIcon(0,self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
+                node.setIcon(0,ui_icon('recipe', 16))
                 self.recipe_items[path]=node
             node=self.recipe_items[path]
             font=node.font(0)

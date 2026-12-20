@@ -13,6 +13,7 @@ from .catalog import parse_meta
 from .legend import POSITIONS, format_label, legend_position
 from .layers import FixedView, frame_plot
 from .spectra import read
+from .theme import theme_tokens
 
 
 class PlotCanvas:
@@ -101,7 +102,7 @@ class PlotCanvas:
 
     def divider(self,plot,vertical):
         line=QGraphicsLineItem(plot.vb)
-        line.setPen(pg.mkPen('#243c50',width=3))
+        line.setPen(pg.mkPen(theme_tokens()['plot_divider'],width=3))
         line.setZValue(100)
         line.setAcceptedMouseButtons(Qt.NoButton)
         def align():
@@ -146,7 +147,11 @@ class PlotCanvas:
         legend_size=f"{sizes['legend']}pt"
         tick_font=QFont(self.font())
         tick_font.setPointSize(sizes['ticks'])
-        self.chart_title.setStyleSheet(f"font-size:{sizes['title']}pt;font-weight:600;color:#152c40;background:white;padding:5px")
+        tokens=theme_tokens()
+        self.chart_title.setStyleSheet(
+            f"font-size:{sizes['title']}pt;font-weight:600;color:{tokens['plot_title']};"
+            f"background:{tokens['plot_bg']};padding:5px"
+        )
         title=self.cfg.get('title','').strip()
         self.chart_title.setText(title)
         self.chart_title.setVisible(bool(title and self.compared()))
@@ -154,7 +159,7 @@ class PlotCanvas:
         if not self.compared():
             if reuse: self.graph.clear()
             caption=('所有图层已隐藏或缺失' if self.layers else '将左侧光谱拖到这里，或双击文件') if self.cat else '文件  →  新建项目或打开项目'
-            self.graph.addLabel(ui_text(caption),color='#617990',size='14pt').empty_caption=caption
+            self.graph.addLabel(ui_text(caption),color=tokens['plot_empty'],size='14pt').empty_caption=caption
             return
         cfg=self.cfg
         try:
@@ -204,14 +209,17 @@ class PlotCanvas:
                     plot.showAxis('right',dual or plot.right_only)
                     header=cfg.get('legend_header','').strip()
                     if cfg.get('legend_show',True) and (header or any(r[0] for r in ([data[i]] if separate else data))):
-                        plot.addLegend(offset=POSITIONS[legend_position(cfg)],labelTextColor='#20384c',labelTextSize=legend_size)
+                        tokens=theme_tokens()
+                        legend_color=tokens['plot_fg'] if tokens['is_dark'] else '#20384c'
+                        heading_color=tokens['plot_fg'] if tokens['is_dark'] else '#152c40'
+                        plot.addLegend(offset=POSITIONS[legend_position(cfg)],labelTextColor=legend_color,labelTextSize=legend_size)
                         if header:
                             legend=plot.legend
                             # clear() may leave the custom title row in the reused layout.
                             if not legend.layout.count():
                                 legend.layout.addItem(pg.LabelItem(''),0,0)
                             if legend.layout.columnCount()<2 or legend.layout.itemAt(0,1) is None:
-                                legend.heading=pg.LabelItem(escape(header),bold=True,color='#152c40',justify='left',size=legend_size)
+                                legend.heading=pg.LabelItem(escape(header),bold=True,color=heading_color,justify='left',size=legend_size)
                                 legend.layout.addItem(legend.heading,0,1)
                             legend.updateSize()
                     if vertical:

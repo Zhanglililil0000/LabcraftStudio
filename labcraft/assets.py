@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QStyle, QTreeWidgetItem
 from . import storage as st
+from .theme import ui_icon
 
 ASSET = Qt.UserRole + 8
 IMAGES = {'.png', '.jpg', '.jpeg', '.svg'}
@@ -72,8 +73,8 @@ class AssetActions:
             node = QTreeWidgetItem(parent, [path.name])
             node.setToolTip(0, str(path))
             node.setData(0, ASSET, key)
-            icon = QStyle.SP_FileDialogContentsView if category=='image' else QStyle.SP_FileIcon
-            node.setIcon(0, self.style().standardIcon(icon))
+            icon = 'file_image' if category=='image' else 'file_text'
+            node.setIcon(0, ui_icon(icon, 16))
             node.setFlags(node.flags() & ~Qt.ItemIsDropEnabled)
             self.asset_items[key] = node
 

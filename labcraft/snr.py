@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from .fit_models import fingerprint
 from .spectra import read
+from .theme import theme_tokens
 
 BASELINES = ("常数基线", "线性基线", "零基线")
 
@@ -105,16 +106,23 @@ class SNRDialog(QDialog):
         row.addWidget(self.direction)
         row.addStretch()
         self.score = QLabel()
-        self.score.setStyleSheet("color:#076980;font-size:16pt;font-weight:600")
+        self.score.setProperty("role", "score")
         row.addWidget(self.score)
         layout.addLayout(row)
-        self.plot = pg.PlotWidget(background="w",enableMenu=False)
+        tokens = theme_tokens()
+        self._tokens = tokens
+        self.plot = pg.PlotWidget(background=tokens["plot_bg"],enableMenu=False)
+        for axis_name in ("bottom", "left"):
+            axis = self.plot.getAxis(axis_name)
+            axis.setPen(tokens["plot_fg"])
+            axis.setTextPen(tokens["plot_fg"])
         self.plot.setLabel("bottom",labels[xcol])
         self.plot.setLabel("left",labels[ycol])
-        self.plot.plot(self.x,self.y,pen=pg.mkPen("#243e52",width=1.3),connect="finite")
+        curve_color = tokens["plot_fg"] if tokens["is_dark"] else "#243e52"
+        self.plot.plot(self.x,self.y,pen=pg.mkPen(curve_color,width=1.3),connect="finite")
         self.plot.setXRange(lo,hi,padding=.02)
         self.line = self.plot.plot(pen=pg.mkPen("#12856c",width=1.6,style=Qt.DashLine))
-        self.marker = self.plot.plot(pen=None,symbol="o",symbolSize=8,symbolBrush="#0068ac")
+        self.marker = self.plot.plot(pen=None,symbol="o",symbolSize=8,symbolBrush=tokens["accent"])
         layout.addWidget(self.plot,1)
         layout.addWidget(QLabel(ui_text("拖动色块或边界，也可输入区间。请确认橙色区域无峰。绿色虚线为基线。")))
         grid = QGridLayout()
@@ -132,7 +140,7 @@ class SNRDialog(QDialog):
         signal = saved.get("signal")
         intervals = [signal if valid_interval(signal) else [lo+.12*span,hi],*noise]
         for i,pair in enumerate(intervals):
-            color = "#1176ae" if i==0 else "#c06b16"
+            color = (tokens["accent_text"] if i==0 else tokens["highlight_text"]) if tokens["is_dark"] else ("#1176ae" if i==0 else "#c06b16")
             brush = pg.mkColor(color)
             brush.setAlpha(34)
             band = pg.LinearRegionItem(values=pair,brush=brush,pen=pg.mkPen(color,width=1.5),
@@ -150,7 +158,11 @@ class SNRDialog(QDialog):
             band.sigRegionChanged.connect(lambda _,k=i:self.dragged(k))
         self.details = QLabel()
         grid.addWidget(self.details,0,3,3,1)
-        self.hist = pg.PlotWidget(background="w",enableMenu=False)
+        self.hist = pg.PlotWidget(background=tokens["plot_bg"],enableMenu=False)
+        for axis_name in ("bottom", "left"):
+            axis = self.hist.getAxis(axis_name)
+            axis.setPen(tokens["plot_fg"])
+            axis.setTextPen(tokens["plot_fg"])
         self.hist.setMaximumHeight(115)
         self.hist.setLabel("bottom","噪声偏差")
         self.hist.setLabel("left","点数")
@@ -206,7 +218,7 @@ class SNRDialog(QDialog):
         self.line.setData(self.x,line,connect="finite")
         self.marker.setData([r["position"]],[r["reference"]+(-1 if r["negative"] else 1)*r["peak"]])
         hist,edges=np.histogram(noise,bins=min(60,max(5,int(np.sqrt(len(noise))))))
-        self.hist.plot(edges,hist,stepMode="center",fillLevel=0,brush="#c58547",pen="w")
+        self.hist.plot(edges,hist,stepMode="center",fillLevel=0,brush="#c58547",pen=self._tokens["plot_bg"])
         self.result_data=dict(r,**self.columns)
         self.save_button.setEnabled(True)
 
@@ -232,12 +244,13 @@ class SNRPanel(QWidget):
             self.columns.append(box)
         layout.addLayout(row)
         self.score=QLabel()
-        self.score.setStyleSheet("color:#076980;font-size:15pt;font-weight:600")
+        self.score.setProperty("role", "score")
         self.details=QLabel()
         self.details.setWordWrap(True)
         layout.addWidget(self.score)
         layout.addWidget(self.details,1)
         self.button=QPushButton(ui_text("基线法 · 选择区间"))
+        self.button.setObjectName("primary")
         self.button.clicked.connect(self.analyze)
         layout.addWidget(self.button)
         self.key=None

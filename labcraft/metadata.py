@@ -122,6 +122,7 @@ class ExperimentInfo:
         self.info.setToolTip(chr(10).join(paths))
         self.meta_status.setText(ui_message('回收站 · 只读' if recycled else '修改将应用到全部选中项' if len(rows)>1 else ''))
         self.add_field.setEnabled(bool(rows))
+        self.add_field.setToolTip(ui_text('显示或隐藏更多实验字段') if rows else ui_text('请先选择光谱文件后再添加字段'))
         for k,(box,editor,hint) in self.fields.items():
             values={str(m.get(k,'SFG' if k=='kind' else '')) for m in metas}
             if k=='kind':

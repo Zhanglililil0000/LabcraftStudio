@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTreeWidgetItem, QStyle, QMessageBox
 from .browser import BIN
 from .catalog import is_junction
+from .theme import ui_icon
 
 
 def checked(root,relative):
@@ -56,7 +57,7 @@ class Recycle:
         parent=self.nodes.get(self.cat.root)
         if not parent: return
         self.bin_node=QTreeWidgetItem(parent,[ui_text('项目回收站  ({})').format(len(self.recycled))])
-        self.bin_node.setIcon(0,self.style().standardIcon(QStyle.SP_TrashIcon))
+        self.bin_node.setIcon(0,ui_icon('trash', 16))
         self.bin_node.setData(0,BIN,'bin')
         self.bin_node.setFlags(Qt.ItemIsEnabled|Qt.ItemIsSelectable)
         for key in reversed(self.recycled):

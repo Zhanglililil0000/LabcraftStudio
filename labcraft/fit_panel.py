@@ -362,18 +362,22 @@ class FitPanel(QWidget):
         self.records = QComboBox()
         self.records.setMinimumWidth(50)
         self.records.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.records.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.records.currentIndexChanged.connect(self.display)
         row.addWidget(self.records, 1)
         self.create = QPushButton(ui_text("新建"))
         self.create.clicked.connect(lambda: self.edit())
         self.create.setEnabled(False)
         self.paste = QPushButton(ui_text("粘贴 Igor"))
+        self.paste.setObjectName("primary")
         self.paste.setEnabled(False)
         self.paste.clicked.connect(lambda: self.edit(importing=True))
         for button in (self.create, self.paste):
             row.addWidget(button)
         self.more = QToolButton()
+        self.more.setProperty("role", "menuIcon")
         self.more.setText("⋯")
+        self.more.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.more.setToolTip(ui_text("重命名或删除拟合结果"))
         menu = QMenu(self.more)
         menu.addAction(ui_text("重命名…"),lambda:self.manage(False))
@@ -394,6 +398,7 @@ class FitPanel(QWidget):
         self.component.setToolTip(ui_text("单峰仅含该共振项，强度为 |χ峰|²，不含背景和其他峰的干涉。"))
         row.addWidget(self.component, 1)
         self.add = QPushButton(ui_text("添加到图层"))
+        self.add.setObjectName("primary")
         self.add.clicked.connect(self.add_layer)
         row.addWidget(self.add)
         self.export = QPushButton(ui_text("导出…"))
@@ -407,19 +412,36 @@ class FitPanel(QWidget):
         self.key = rows[0]["id"] if len(rows) == 1 else None
         self.create.setEnabled(bool(self.key))
         self.paste.setEnabled(bool(self.key))
-        self.records.clear()
-        self.title.setText(Path(self.key).name if self.key else ui_text("请选择一份光谱"))
-        if self.key:
-            for record in self.host.cat.fit_records(self.key):
-                self.records.setProperty("userItems",True)
-                self.records.addItem(record["name"], record)
+        self.records.blockSignals(True)
+        try:
+            self.records.setPlaceholderText("")
+            self.records.clear()
+            self.title.setText(Path(self.key).name if self.key else ui_text("请选择一份光谱"))
+            if self.key:
+                for record in self.host.cat.fit_records(self.key):
+                    self.records.setProperty("userItems",True)
+                    self.records.addItem(record["name"], record)
+            if self.records.count() > 0:
+                self.records.setCurrentIndex(0)
+        finally:
+            self.records.blockSignals(False)
         self.display()
 
     def display(self):
         record = self.records.currentData()
+        has_records = self.records.count() > 0
+        self.records.setEnabled(has_records)
+        self.records.setPlaceholderText("" if has_records else (ui_text("暂无拟合记录") if self.key else ui_text("请先选择光谱")))
+        self.records.setToolTip(
+            ui_text("选择已保存的拟合记录") if has_records
+            else ui_text("当前光谱暂无拟合记录，可点击新建或粘贴 Igor") if self.key
+            else ui_text("请先选择一份光谱")
+        )
         self.grid.setToolTip(ui_text("双击参数查看 Igor 原文") if record and record.get("raw") else "")
         self.more.setEnabled(bool(record))
         self.title.setToolTip("")
+        self.output.setEnabled(bool(record))
+        self.component.setEnabled(bool(record))
         self.add.setEnabled(bool(record))
         self.export.setEnabled(bool(record))
         self.component.clear()

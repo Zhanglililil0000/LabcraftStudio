@@ -1,6 +1,7 @@
 from .ui_language import ui_text
 from .history import editing
 from .plotting import fonts
+from .theme import theme_tokens
 import math
 from functools import partial
 
@@ -23,7 +24,11 @@ class Note(QGraphicsTextItem):
         self.index=index
         self.note=data
         self.setPlainText(data['text'])
-        self.setDefaultTextColor(QColor(data['color']))
+        tokens = theme_tokens()
+        color = data['color']
+        if tokens['is_dark'] and color.lower() in ('#20384c', '#152c40', '#000000'):
+            color = tokens['plot_fg']
+        self.setDefaultTextColor(QColor(color))
         font=self.font()
         font.setPointSize(data['size'])
         self.setFont(font)
@@ -171,8 +176,10 @@ class Guides(QWidget):
         if i>=0 and self.items[i]['axis']=='text': self.text_dialog(i)
 
     def text_dialog(self,i):
+        tokens = theme_tokens()
+        default_color = tokens['plot_fg'] if tokens['is_dark'] else '#20384c'
         data=self.items[i] if i is not None else dict(axis='text',text='',x=.5,y=.3,
-                panel=0,size=12,color='#20384c',lock=False,visible=True)
+                panel=0,size=12,color=default_color,lock=False,visible=True)
         dialog=TextDialog(self,data,len(self.host.plots))
         if dialog.exec():
             data.update(text=dialog.content.toPlainText().strip(),size=dialog.size_box.value(),

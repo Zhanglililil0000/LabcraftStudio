@@ -101,6 +101,8 @@ class PlotEditor:
         self.snr.setEnabled(plot)
         self.tabs.setVisible(plot and bool(self.mode.value()))
         self.asset_info.setVisible(not plot and bool(self.mode.value()))
+        if hasattr(self, 'lower_card'):
+            self.lower_card.setVisible(bool(self.mode.value()))
         self.asset_info.setText(ui_message(frame.title.text()+'\n'+frame.spec.get('path','')))
         if frame.spec['type']=='image' and hasattr(frame.content,'bounds'):
             bounds=frame.content.bounds

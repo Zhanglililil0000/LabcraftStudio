@@ -2,12 +2,13 @@
 from .ui_language import ui_message, ui_text
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import Qt, QEvent, QMimeData, QTimer
+from PySide6.QtCore import Qt, QEvent, QMimeData, QSize, QTimer
 from PySide6.QtGui import QDrag, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,QFormLayout,
     QFrame,QHBoxLayout,QLabel,QMenu,QMessageBox,QPushButton,QScrollArea,QSpinBox,
     QSplitter,QSplitterHandle,QToolButton,QVBoxLayout,QWidget)
 from . import workspace as ws
+from .theme import theme_tokens, ui_icon
 from .assets import FORMATS,kind,resolve
 from .markdown_panel import MarkdownPanel
 
@@ -58,25 +59,33 @@ class Frame(QFrame):
         self.setMinimumSize(140,115)
         self.setAcceptDrops(True)
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(2,2,2,2)
-        layout.setSpacing(1)
-        row=QHBoxLayout()
+        layout.setContentsMargins(0,0,0,2)
+        layout.setSpacing(2)
+        header=QFrame(self)
+        header.setObjectName('panelHeader')
+        row=QHBoxLayout(header)
+        row.setContentsMargins(10,5,6,5)
+        row.setSpacing(2)
         self.title=Title()
         self.title.setTextFormat(Qt.PlainText)
         self.title.setMinimumWidth(28)
+        self.title.setStyleSheet('font-weight:600;')
         self.title.setToolTip(ui_text('拖动交换位置 · 双击最大化 · 右键管理布局'))
         row.addWidget(self.title,1)
-        for label,tip,fn in [('◫','向右拆分',lambda:board.divide('horizontal')),
-                             ('⊟','向下拆分',lambda:board.divide('vertical')),
-                             ('⋯','面板操作',self.menu)]:
+        self._tool_buttons=[]
+        for icon_name,tip,fn in [('split_h','向右拆分',lambda:board.divide('horizontal')),
+                                 ('split_v','向下拆分',lambda:board.divide('vertical')),
+                                 ('more','面板操作',self.menu)]:
             b=QToolButton()
-            b.setText(label)
+            b.setIcon(ui_icon(icon_name, 14))
+            b.setIconSize(QSize(14,14))
             b.setAccessibleName(tip)
-            b.setStyleSheet('QToolButton {font-size: 14px; padding: 2px 5px; color: #245770;}')
-            b.setToolTip(tip)
+            b.setProperty('role', 'panelTool')
+            b.setToolTip(ui_text(tip))
             b.clicked.connect(fn)
             row.addWidget(b)
-        layout.addLayout(row)
+            self._tool_buttons.append((b, icon_name))
+        layout.addWidget(header)
         self.content=None
 
     def menu(self):
@@ -188,7 +197,7 @@ class Board(QScrollArea):
             s=Splitter(Qt.Horizontal if node['axis']=='horizontal' else Qt.Vertical)
             self.splitters.append((s,node))
             s.setChildrenCollapsible(False)
-            s.setHandleWidth(5)
+            s.setHandleWidth(10)
             for child in node['children']:
                 widget=build(child)
                 s.addWidget(widget)
@@ -272,12 +281,32 @@ class Board(QScrollArea):
             title={'plot':ui_text('绘图'),'empty':ui_text('空白')}.get(category,Path(frame.spec.get('path','')).name)
             frame.title.setProperty('userText',category not in ('plot','empty'))
             frame.title.setText(f'{i}   {title}')
-            color='#1484ad' if k==key else '#cedee7'
-            if getattr(frame,'border_color',None)!=color:
-                frame.border_color=color
-                frame.setStyleSheet(f'QFrame#workspacePanel {{border: 1px solid {color};}}')
+            self._style_frame(frame, k==key)
         self.host.bind_panel(self.frames[key])
         return True
+
+    def _style_frame(self, frame, active):
+        tokens = theme_tokens()
+        if active:
+            style = (
+                f"QFrame#workspacePanel {{border: 1px solid {tokens['accent_soft_border']}; "
+                f"border-top: 2px solid {tokens['highlight']}; border-radius: 10px; "
+                f"background: {tokens['bg_card']};}}"
+            )
+        else:
+            style = (
+                f"QFrame#workspacePanel {{border: 1px solid {tokens['border_default']}; "
+                f"border-radius: 10px; background: {tokens['bg_card']};}}"
+            )
+        if getattr(frame, 'border_color', None) != style:
+            frame.border_color = style
+            frame.setStyleSheet(style)
+
+    def refresh_theme(self):
+        for k, frame in self.frames.items():
+            self._style_frame(frame, k == self.active)
+            for b, icon_name in getattr(frame, '_tool_buttons', ()):
+                b.setIcon(ui_icon(icon_name, 14))
 
     def change(self,root,active,updates=None):
         updates=updates or {}
