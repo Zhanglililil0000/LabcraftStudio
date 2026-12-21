@@ -3,10 +3,12 @@ import os
 import re
 from pathlib import Path
 
+from .ui_language import ui_message, ui_text
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTreeWidgetItem, QStyle, QMessageBox
 from .browser import BIN
 from .catalog import is_junction
+from .theme import ui_icon
 
 
 def checked(root,relative):
@@ -54,15 +56,15 @@ class Recycle:
         self.recycled=records(self.cat)
         parent=self.nodes.get(self.cat.root)
         if not parent: return
-        self.bin_node=QTreeWidgetItem(parent,[f'项目回收站  ({len(self.recycled)})'])
-        self.bin_node.setIcon(0,self.style().standardIcon(QStyle.SP_TrashIcon))
+        self.bin_node=QTreeWidgetItem(parent,[ui_text('项目回收站  ({})').format(len(self.recycled))])
+        self.bin_node.setIcon(0,ui_icon('trash', 16))
         self.bin_node.setData(0,BIN,'bin')
         self.bin_node.setFlags(Qt.ItemIsEnabled|Qt.ItemIsSelectable)
         for key in reversed(self.recycled):
             original=self.recycled[key]
             item=QTreeWidgetItem(self.bin_node,[original])
             item.setData(0,BIN,key)
-            item.setToolTip(0,'原位置 · '+original)
+            item.setToolTip(0,ui_text('原位置 · ')+original)
             item.setFlags(Qt.ItemIsEnabled|Qt.ItemIsSelectable)
             self.bin_items[key]=item
 
@@ -80,7 +82,7 @@ class Recycle:
             if original in self.items:
                 self.tree.setCurrentItem(self.items[original])
                 self.tree.scrollToItem(self.items[original])
-            self.statusBar().showMessage('已还原 · '+original,5000)
+            self.statusBar().showMessage(ui_message('已还原 · '+original),5000)
         except Exception as exc: self.warn(exc)
 
     def empty_bin(self):
@@ -110,7 +112,7 @@ class Recycle:
                 msg+='\n'.join(entries[k] for k in keys[:10])
                 if len(keys)>10: msg+=f'\n另有 {len(keys)-10} 个文件'
             msg+='\n此操作无法撤回，并会清除当前项目的全部撤回记录。'
-            if QMessageBox.question(self,title,msg,
+            if QMessageBox.question(self,ui_message(title),ui_message(msg),
                     QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
             if records(self.cat)!=entries:
                 self.rescan(force=True)
@@ -155,6 +157,6 @@ class Recycle:
             if not os.path.lexists(self.cat.root/'.trash'/token):
                 with db: db.execute('delete from trash where token=?',(token,))
         if removed:
-            self.statusBar().showMessage(f'已永久清理 {removed} 个文件，已重置撤回记录',8000)
+            self.statusBar().showMessage(ui_message(f'已永久清理 {removed} 个文件，已重置撤回记录'),8000)
         if failures:
             self.warn(f'有 {len(failures)} 个文件未能清理。\n{failures[0]}')

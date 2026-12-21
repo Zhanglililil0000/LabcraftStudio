@@ -1,4 +1,5 @@
 """Ordered curve colours. Sequential ramps sample the full range at any layer count."""
+from .ui_language import ui_text
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QLabel,
@@ -46,7 +47,7 @@ def swatch(colors, width=150):
 class PaletteDialog(QDialog):
     def __init__(self, parent):
         super().__init__(parent)
-        self.setWindowTitle('曲线色系')
+        self.setWindowTitle(ui_text('曲线色系'))
         self.setMinimumWidth(390)
         layout = QVBoxLayout(self)
         self.info = QLabel()
@@ -59,15 +60,16 @@ class PaletteDialog(QDialog):
         self.listing.setMinimumHeight(252)
         self.listing.setCurrentRow(0)
         layout.addWidget(self.listing)
-        self.reverse = QCheckBox('反转色序')
-        self.visible_only = QCheckBox('仅应用于可见图层')
+        self.reverse = QCheckBox(ui_text('反转色序'))
+        self.visible_only = QCheckBox(ui_text('仅应用于可见图层'))
         for box in (self.reverse, self.visible_only):
             layout.addWidget(box)
             box.toggled.connect(self.refresh)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.apply_button = buttons.button(QDialogButtonBox.Ok)
-        self.apply_button.setText('应用色系')
-        buttons.button(QDialogButtonBox.Cancel).setText('取消')
+        self.apply_button.setProperty('fixedCaption','应用色系')
+        self.apply_button.setText(ui_text('应用色系'))
+        buttons.button(QDialogButtonBox.Cancel).setText(ui_text('取消'))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -79,13 +81,14 @@ class PaletteDialog(QDialog):
                         if not self.visible_only.isChecked() or
                         (layer['visible'] and layer['id'] in host.cat.files)]
         n = len(self.indices)
-        self.info.setText(f'色块从左到右对应图层从上到下，共 {n} 层'
-                          + ('（分类色每 10 层循环）' if n>10 else ''))
+        self.info.setText(ui_text('色块从左到右对应图层从上到下，共 {} 层').format(n)
+                          + (ui_text('（分类色每 10 层循环）') if n>10 else ''))
         self.apply_button.setEnabled(n>0)
         for i, name in enumerate(SCHEMES):
             item = self.listing.item(i)
             reverse = self.reverse.isChecked()
-            item.setText(' → '.join(reversed(name.split(' → '))) if reverse else name)
+            caption = ui_text(name)
+            item.setText(' → '.join(reversed(caption.split(' → '))) if reverse else caption)
             item.setIcon(swatch(colors_for(name, min(n, 24), reverse)))
 
     def selection(self):

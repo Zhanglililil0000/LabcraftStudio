@@ -1,3 +1,5 @@
+from .ui_language import ui_message, ui_text
+from .theme import theme_tokens
 import math
 import os
 import re
@@ -206,7 +208,7 @@ class CleanDialog(QDialog):
     def __init__(self,host,path,doc):
         super().__init__(host)
         self.doc=doc
-        self.setWindowTitle('去除宇宙射线 / 异常点 · '+path.name)
+        self.setWindowTitle(ui_message('去除宇宙射线 / 异常点 · '+path.name))
         self.resize(1020,590)
         layout=QVBoxLayout(self)
         layout.setContentsMargins(18,16,18,16)
@@ -215,26 +217,31 @@ class CleanDialog(QDialog):
         layout.addLayout(top)
         title=QLabel(path.name)
         title.setTextFormat(pg.QtCore.Qt.PlainText)
-        title.setStyleSheet('font-size:16px;font-weight:600;color:#18364a')
+        title.setProperty('role','heading')
         top.addWidget(title,1)
         self.compare=QComboBox()
         self.compare.addItems(['前后叠加','仅原始','仅修复后'])
-        top.addWidget(QLabel('对比预览'))
+        top.addWidget(QLabel(ui_text('对比预览')))
         top.addWidget(self.compare)
         body=QHBoxLayout()
         body.setSpacing(16)
         layout.addLayout(body,1)
         left=QVBoxLayout()
         body.addLayout(left,1)
-        graph=pg.PlotWidget(background='w',enableMenu=False)
+        tokens=theme_tokens()
+        graph=pg.PlotWidget(background=tokens['plot_bg'],enableMenu=False)
+        for axis_name in ('bottom','left'):
+            axis=graph.getAxis(axis_name)
+            axis.setPen(tokens['plot_fg'])
+            axis.setTextPen(tokens['plot_fg'])
         self.graph=graph
         left.addWidget(graph,1)
-        left.addWidget(QLabel('拖动蓝色选区调整范围    ·    橙色高点    ·    紫色低点    ·    青色修复曲线'))
+        left.addWidget(QLabel(ui_text('拖动蓝色选区调整范围    ·    橙色高点    ·    紫色低点    ·    青色修复曲线')))
         graph.setMouseEnabled(x=False,y=False)
         graph.hideButtons()
         graph.showGrid(x=True,y=True,alpha=.12)
         self.raw=graph.plot(pen=pg.mkPen('#899bad',width=1.5))
-        self.corrected=graph.plot(pen=pg.mkPen('#007d86',width=1.8))
+        self.corrected=graph.plot(pen=pg.mkPen(tokens['accent_text'] if tokens['is_dark'] else '#007d86',width=1.8))
         self.markers=graph.plot(pen=None,symbol='o',symbolBrush='#db5128',symbolSize=8)
         self.low_markers=graph.plot(pen=None,symbol='t',symbolBrush='#843ec7',symbolSize=10)
         self.region=pg.LinearRegionItem(brush='#3599ed22')
@@ -246,20 +253,21 @@ class CleanDialog(QDialog):
         controls=QVBoxLayout(panel)
         controls.setContentsMargins(4,6,4,6)
         controls.setSpacing(6)
-        controls.addWidget(QLabel('<b>处理范围</b>'))
+        controls.addWidget(QLabel(ui_text('<b>处理范围</b>')))
         form=QFormLayout()
         controls.addLayout(form)
         self.x,self.y=QComboBox(),QComboBox()
         self.lo,self.hi=QLineEdit(),QLineEdit()
         for box in (self.x,self.y):
             box.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            box.setProperty("userItems", True)
             box.addItems(doc.labels)
         self.y.setCurrentIndex(1)
         for name,field in [('X 轴',self.x),('处理列',self.y),('起点',self.lo),('终点',self.hi)]:
             form.addRow(name,field)
-        self.focus=QCheckBox('放大选区')
+        self.focus=QCheckBox(ui_text('放大选区'))
         controls.addWidget(self.focus)
-        controls.addWidget(QLabel('<b>异常点检测</b>'))
+        controls.addWidget(QLabel(ui_text('<b>异常点检测</b>')))
         settings=QFormLayout()
         controls.addLayout(settings)
         self.window_points=QSpinBox()
@@ -277,20 +285,20 @@ class CleanDialog(QDialog):
         self.method.addItems(['均值倍数','局部波动（MAD）','手动点选'])
         self.picked=set()
         graph.scene().sigMouseClicked.connect(self.pick_point)
-        settings.addRow('检测方法',self.method)
-        settings.addRow('检测对象',self.direction)
-        settings.addRow('窗口大小（点）',self.window_points)
-        settings.addRow('阈值倍数',self.multiplier)
-        hint=QLabel('高值超过均值 × 倍数，低值低于均值 ÷ 倍数。参数仅本次生效。')
+        settings.addRow(ui_text('检测方法'),self.method)
+        settings.addRow(ui_text('检测对象'),self.direction)
+        settings.addRow(ui_text('窗口大小（点）'),self.window_points)
+        settings.addRow(ui_text('阈值倍数'),self.multiplier)
+        hint=QLabel(ui_text('高值超过均值 × 倍数，低值低于均值 ÷ 倍数。参数仅本次生效。'))
         hint.setWordWrap(True)
         self.hint=hint
         controls.addWidget(hint)
         self.status=QLabel()
         self.status.setWordWrap(True)
-        self.status.setStyleSheet('background:#e4f3f4;color:#006575;padding:10px;border-radius:5px')
+        self.status.setProperty('role','statusBanner')
         controls.addWidget(self.status)
         controls.addStretch()
-        reset=QPushButton('重置选区和参数')
+        reset=QPushButton(ui_text('重置选区和参数'))
         reset.setAutoDefault(False)
         controls.addWidget(reset)
         def defaults():
@@ -304,10 +312,10 @@ class CleanDialog(QDialog):
         reset.clicked.connect(defaults)
         bottom=QHBoxLayout()
         layout.addLayout(bottom)
-        bottom.addWidget(QLabel('当前仅预览。确认后将修改原文件，可按 Ctrl+Z 撤回。'),1)
-        self.apply=QPushButton('确定并写回原文件')
-        self.apply.setStyleSheet('QPushButton{background:#006d80;color:white;padding:7px 16px;border-radius:5px} QPushButton:disabled{background:#bacbd1}')
-        cancel=QPushButton('取消')
+        bottom.addWidget(QLabel(ui_text('当前仅预览。确认后将修改原文件，可按 Ctrl+Z 撤回。')),1)
+        self.apply=QPushButton(ui_text('确定并写回原文件'))
+        self.apply.setObjectName("primary")
+        cancel=QPushButton(ui_text('取消'))
         for b in (cancel,self.apply):
             b.setAutoDefault(False)
             bottom.addWidget(b)
@@ -364,7 +372,7 @@ class CleanDialog(QDialog):
             if not np.isfinite([lo,hi]).all() or lo>hi: raise ValueError
         except ValueError:
             self.apply.setEnabled(False)
-            self.status.setText('请输入有效的 X 范围，起点不能大于终点')
+            self.status.setText(ui_text('请输入有效的 X 范围，起点不能大于终点'))
             return
         self.region.blockSignals(True)
         self.region.setRegion((lo,hi))
@@ -377,9 +385,9 @@ class CleanDialog(QDialog):
         method=self.method.currentIndex()
         self.direction.setEnabled(method!=2)
         self.multiplier.setEnabled(method!=2)
-        self.hint.setText(['高值超过均值 × 倍数，低值低于均值 ÷ 倍数。',
+        self.hint.setText(ui_message(['高值超过均值 × 倍数，低值低于均值 ÷ 倍数。',
                            '按邻域波动检测，适合高背景或负基线。调低倍数可提高灵敏度。',
-                           '单击选区内原始曲线上的点，再次单击取消。至少需要两个未选邻点。'][method])
+                           '单击选区内原始曲线上的点，再次单击取消。至少需要两个未选邻点。'][method]))
         args=(x,y,*self.region.getRegion(),self.window_points.value()|1)
         if method==2:
             self.idx,self.means=replacements(*args,self.picked)
@@ -410,7 +418,7 @@ class CleanDialog(QDialog):
         if len(self.idx):
             k=self.idx[0]
             note+=f'\n首个异常点 X = {x[k]:.8g}\n{y[k]:.8g}  →  {self.means[0]:.8g}'
-        self.status.setText(note if i!=j else '请选择不同的 X 和处理列')
+        self.status.setText(ui_message(note if i!=j else '请选择不同的 X 和处理列'))
         self.apply.setEnabled(i!=j and len(self.idx)>0)
 
 
@@ -437,7 +445,7 @@ class Processing:
             self.rescan(force=True)
 
             self.remember('创建数据备份',inverse=reverse)
-            self.statusBar().showMessage('已备份 · '+dest.name,5000)
+            self.statusBar().showMessage(ui_message('已备份 · '+dest.name),5000)
         except Exception as exc: self.warn(exc)
 
     def edit_header(self,key):
@@ -449,14 +457,14 @@ class Processing:
             doc=Document(path.read_bytes())
             _,names,start,length=doc.header_info()
             dialog=QDialog(self)
-            dialog.setWindowTitle('编辑 CSV 表头 · '+path.name)
+            dialog.setWindowTitle(ui_message('编辑 CSV 表头 · '+path.name))
             layout=QVBoxLayout(dialog)
-            overwrite=QCheckBox('替换下方原列名所在行（取消勾选则保留该行并新增表头）')
+            overwrite=QCheckBox(ui_text('替换下方原列名所在行（取消勾选则保留该行并新增表头）'))
             overwrite.setChecked(bool(length) and not doc.text[start:start+length].lstrip().startswith('#'))
             if length: layout.addWidget(overwrite)
-            else: layout.addWidget(QLabel('将在第一行数值前插入表头'))
+            else: layout.addWidget(QLabel(ui_text('将在第一行数值前插入表头')))
             table=QTableWidget(len(names),2)
-            table.setHorizontalHeaderLabels(['原列名 / 默认名','新列名'])
+            table.setHorizontalHeaderLabels([ui_text('原列名 / 默认名'),ui_text('新列名')])
             table.horizontalHeader().setStretchLastSection(True)
             for i,name in enumerate(names):
                 item=QTableWidgetItem(name)
@@ -473,10 +481,10 @@ class Processing:
                 try:
                     new=doc.with_header([table.item(i,1).text() for i in range(len(names))],overwrite.isChecked())
                 except ValueError as exc:
-                    QMessageBox.warning(dialog,'检查列名',str(exc))
+                    QMessageBox.warning(dialog,ui_text('检查列名'),ui_message(str(exc)))
                     continue
                 if new==doc.raw: return
-                if QMessageBox.question(self,'写回 CSV',f'将修改 {key} 的表头。继续？',
+                if QMessageBox.question(self,ui_text('写回 CSV'),ui_message(f'将修改 {key} 的表头。继续？'),
                                         QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
                 self.cat.process(key,doc.raw,new,'header')
                 def reverse():
@@ -484,7 +492,7 @@ class Processing:
                     self.rescan(force=True)
                 self.remember('编辑 CSV 表头',inverse=reverse)
                 self.rescan(force=True)
-                self.statusBar().showMessage('表头已更新，可按 Ctrl+Z 撤回',5000)
+                self.statusBar().showMessage(ui_text('表头已更新，可按 Ctrl+Z 撤回'),5000)
                 return
         except Exception as exc: self.warn(exc)
         finally:
@@ -502,7 +510,7 @@ class Processing:
             finally:
                 dlg.deleteLater()
             msg=f'{key}\n第 {col+1} 列 · {doc.labels[col]}\n将直接替换 {len(idx)} 个点。建议先右键创建数据备份。继续写回？'
-            if QMessageBox.question(self,'修改原文件',msg,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+            if QMessageBox.question(self,ui_text('修改原文件'),ui_message(msg),QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
             new=doc.changed(col,idx,means)
             old=doc.raw
             self.cat.process(key,old,new,'repair')
@@ -511,5 +519,5 @@ class Processing:
                 self.rescan(force=True)
             self.remember('去除异常点',inverse=reverse)
             self.rescan(force=True)
-            self.statusBar().showMessage(f'{path.name} · 已替换 {len(idx)} 个点，可按 Ctrl+Z 撤回',6000)
+            self.statusBar().showMessage(ui_message(f'{path.name} · 已替换 {len(idx)} 个点，可按 Ctrl+Z 撤回'),6000)
         except Exception as exc: self.warn(exc)

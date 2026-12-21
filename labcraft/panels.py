@@ -1,12 +1,14 @@
 """Panel chrome, splitter interaction and workspace operations."""
+from .ui_language import ui_message, ui_text
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import Qt, QEvent, QMimeData, QTimer
+from PySide6.QtCore import Qt, QEvent, QMimeData, QSize, QTimer
 from PySide6.QtGui import QDrag, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,QFormLayout,
     QFrame,QHBoxLayout,QLabel,QMenu,QMessageBox,QPushButton,QScrollArea,QSpinBox,
     QSplitter,QSplitterHandle,QToolButton,QVBoxLayout,QWidget)
 from . import workspace as ws
+from .theme import theme_tokens, ui_icon
 from .assets import FORMATS,kind,resolve
 from .markdown_panel import MarkdownPanel
 
@@ -57,25 +59,33 @@ class Frame(QFrame):
         self.setMinimumSize(140,115)
         self.setAcceptDrops(True)
         layout=QVBoxLayout(self)
-        layout.setContentsMargins(2,2,2,2)
-        layout.setSpacing(1)
-        row=QHBoxLayout()
+        layout.setContentsMargins(0,0,0,2)
+        layout.setSpacing(2)
+        header=QFrame(self)
+        header.setObjectName('panelHeader')
+        row=QHBoxLayout(header)
+        row.setContentsMargins(10,5,6,5)
+        row.setSpacing(2)
         self.title=Title()
         self.title.setTextFormat(Qt.PlainText)
         self.title.setMinimumWidth(28)
-        self.title.setToolTip('拖动交换位置 · 双击最大化 · 右键管理布局')
+        self.title.setStyleSheet('font-weight:600;')
+        self.title.setToolTip(ui_text('拖动交换位置 · 双击最大化 · 右键管理布局'))
         row.addWidget(self.title,1)
-        for label,tip,fn in [('◫','向右拆分',lambda:board.divide('horizontal')),
-                             ('⊟','向下拆分',lambda:board.divide('vertical')),
-                             ('⋯','面板操作',self.menu)]:
+        self._tool_buttons=[]
+        for icon_name,tip,fn in [('split_h','向右拆分',lambda:board.divide('horizontal')),
+                                 ('split_v','向下拆分',lambda:board.divide('vertical')),
+                                 ('more','面板操作',self.menu)]:
             b=QToolButton()
-            b.setText(label)
+            b.setIcon(ui_icon(icon_name, 14))
+            b.setIconSize(QSize(14,14))
             b.setAccessibleName(tip)
-            b.setStyleSheet('QToolButton {font-size: 14px; padding: 2px 5px; color: #245770;}')
-            b.setToolTip(tip)
+            b.setProperty('role', 'panelTool')
+            b.setToolTip(ui_text(tip))
             b.clicked.connect(fn)
             row.addWidget(b)
-        layout.addLayout(row)
+            self._tool_buttons.append((b, icon_name))
+        layout.addWidget(header)
         self.content=None
 
     def menu(self):
@@ -157,7 +167,7 @@ class Board(QScrollArea):
             box.addStretch()
             for label,fn in [('＋ 绘图',lambda:self.replace(key,{'type':'plot'})),
                              ('图片 / Markdown',lambda:self.pick(key))]:
-                b=QPushButton(label)
+                b=QPushButton(ui_text(label))
                 b.clicked.connect(fn)
                 box.addWidget(b,0,Qt.AlignCenter)
             box.addStretch()
@@ -187,7 +197,7 @@ class Board(QScrollArea):
             s=Splitter(Qt.Horizontal if node['axis']=='horizontal' else Qt.Vertical)
             self.splitters.append((s,node))
             s.setChildrenCollapsible(False)
-            s.setHandleWidth(5)
+            s.setHandleWidth(10)
             for child in node['children']:
                 widget=build(child)
                 s.addWidget(widget)
@@ -268,14 +278,35 @@ class Board(QScrollArea):
         for i,k in enumerate(ws.keys(self.root),1):
             frame=self.frames[k]
             category=frame.spec['type']
-            title={'plot':'绘图','empty':'空白'}.get(category,Path(frame.spec.get('path','')).name)
+            title={'plot':ui_text('绘图'),'empty':ui_text('空白')}.get(category,Path(frame.spec.get('path','')).name)
+            frame.title.setProperty('userText',category not in ('plot','empty'))
             frame.title.setText(f'{i}   {title}')
-            color='#1484ad' if k==key else '#cedee7'
-            if getattr(frame,'border_color',None)!=color:
-                frame.border_color=color
-                frame.setStyleSheet(f'QFrame#workspacePanel {{border: 1px solid {color};}}')
+            self._style_frame(frame, k==key)
         self.host.bind_panel(self.frames[key])
         return True
+
+    def _style_frame(self, frame, active):
+        tokens = theme_tokens()
+        if active:
+            style = (
+                f"QFrame#workspacePanel {{border: 1px solid {tokens['accent_soft_border']}; "
+                f"border-top: 2px solid {tokens['highlight']}; border-radius: 10px; "
+                f"background: {tokens['bg_card']};}}"
+            )
+        else:
+            style = (
+                f"QFrame#workspacePanel {{border: 1px solid {tokens['border_default']}; "
+                f"border-radius: 10px; background: {tokens['bg_card']};}}"
+            )
+        if getattr(frame, 'border_color', None) != style:
+            frame.border_color = style
+            frame.setStyleSheet(style)
+
+    def refresh_theme(self):
+        for k, frame in self.frames.items():
+            self._style_frame(frame, k == self.active)
+            for b, icon_name in getattr(frame, '_tool_buttons', ()):
+                b.setIcon(ui_icon(icon_name, 14))
 
     def change(self,root,active,updates=None):
         updates=updates or {}
@@ -324,14 +355,14 @@ class Board(QScrollArea):
         if not self.host.cat: return self.host.warn('请先打开项目')
         self.host.mode.setValue(1)
         dlg=QDialog(self)
-        dlg.setWindowTitle('工作区布局')
+        dlg.setWindowTitle(ui_text('工作区布局'))
         form=QFormLayout(dlg)
         rows,cols=QSpinBox(),QSpinBox()
         preview=QLabel()
         preview.setWordWrap(True)
         def update():
             order=[str(i) for i,k in enumerate(ws.keys(self.root),1) if self.frames[k].spec['type']!='empty']
-            preview.setText(f'共 {rows.value()*cols.value()} 格，最多 36 格。保留面板 '+ '、'.join(order))
+            preview.setText(ui_message(f'共 {rows.value()*cols.value()} 格，最多 36 格。保留面板 '+ '、'.join(order)))
         for name,field in [('行数',rows),('列数',cols)]:
             field.setRange(1,36)
             field.setValue(2)
@@ -358,7 +389,7 @@ class Board(QScrollArea):
 
     def close_panel(self,key,keep=None,clear=False):
         if self.frames[key].spec['type']!='empty' and QMessageBox.question(
-                self,'移除面板','移除这格内容？保留原文件。',QMessageBox.Yes|QMessageBox.Cancel,
+                self,ui_text('移除面板'),ui_text('移除这格内容？保留原文件。'),QMessageBox.Yes|QMessageBox.Cancel,
                 QMessageBox.Cancel)!=QMessageBox.Yes: return
         if clear or len(self.frames)==1: return self.replace(key,{'type':'empty'})
         root=deepcopy(self.root)
@@ -368,10 +399,10 @@ class Board(QScrollArea):
     def menu(self,pos):
         key=self.active
         menu=QMenu(self)
-        menu.addAction('工作区布局…',self.layout_dialog)
-        menu.addAction('向右拆分',lambda:self.divide('horizontal'))
-        menu.addAction('向下拆分',lambda:self.divide('vertical'))
-        menu.addAction('均分尺寸',lambda:self.equalize())
+        menu.addAction(ui_text('工作区布局…'),self.layout_dialog)
+        menu.addAction(ui_text('向右拆分'),lambda:self.divide('horizontal'))
+        menu.addAction(ui_text('向下拆分'),lambda:self.divide('vertical'))
+        menu.addAction(ui_text('均分尺寸'),lambda:self.equalize())
         menu.addAction('恢复布局' if self.large else '最大化',lambda:self.maximize(key))
         node,index=ws.parent(self.root,key)
         if node:
@@ -379,12 +410,12 @@ class Board(QScrollArea):
                 if abs(j-index)==1 and 'panel' in c:
                     other=c['panel']
                     number=ws.keys(self.root).index(other)+1
-                    menu.addAction(f'合并面板 {number}，保留当前',lambda _,k=other:self.close_panel(k,key))
-                    menu.addAction(f'合并面板 {number}，保留对方',lambda _,k=other:self.close_panel(key,k))
+                    menu.addAction(ui_message(f'合并面板 {number}，保留当前'),lambda _,k=other:self.close_panel(k,key))
+                    menu.addAction(ui_message(f'合并面板 {number}，保留对方'),lambda _,k=other:self.close_panel(key,k))
         if self.frames[key].spec['type'] in ('image','markdown'):
-            menu.addAction('重新定位或替换素材…',lambda:self.pick(key))
-        menu.addAction('清空面板',lambda:self.close_panel(key,clear=True))
-        menu.addAction('关闭面板',lambda:self.close_panel(key))
+            menu.addAction(ui_text('重新定位或替换素材…'),lambda:self.pick(key))
+        menu.addAction(ui_text('清空面板'),lambda:self.close_panel(key,clear=True))
+        menu.addAction(ui_text('关闭面板'),lambda:self.close_panel(key))
         menu.exec(pos)
         menu.deleteLater()
 
@@ -428,7 +459,7 @@ class Board(QScrollArea):
     def pick(self,key):
         from PySide6.QtWidgets import QFileDialog
         from .assets import FILTER
-        path=QFileDialog.getOpenFileName(self,'选择项目素材',str(self.host.cat.root),FILTER)[0]
+        path=QFileDialog.getOpenFileName(self,ui_text('选择项目素材'),str(self.host.cat.root),ui_message(FILTER))[0]
         if not path: return
         try:
             rel=Path(path).resolve().relative_to(self.host.cat.root).as_posix()
@@ -453,10 +484,10 @@ class Board(QScrollArea):
         empty=next((k for k in ws.keys(self.root) if self.frames[k].spec['type']=='empty'),None)
         dlg=QMessageBox(self)
         try:
-            dlg.setWindowTitle('打开素材')
+            dlg.setWindowTitle(ui_text('打开素材'))
             dlg.setText(Path(path).name)
             new=dlg.addButton('使用空位' if empty else '向右拆分',QMessageBox.AcceptRole)
-            replace=dlg.addButton('替换当前',QMessageBox.DestructiveRole)
+            replace=dlg.addButton(ui_text('替换当前'),QMessageBox.DestructiveRole)
             dlg.addButton(QMessageBox.Cancel)
             dlg.setDefaultButton(new)
             dlg.exec()
@@ -481,7 +512,7 @@ class Board(QScrollArea):
                 return ImagePanel(path,view)
             return MarkdownPanel(self,path,view,preview)
         except UnicodeDecodeError:
-            text=QLabel('原文不是 UTF-8，以下为只读预览。请在外部确认编码。')
+            text=QLabel(ui_text('原文不是 UTF-8，以下为只读预览。请在外部确认编码。'))
             text.setTextFormat(Qt.PlainText)
             text.setWordWrap(True)
             text.setText(text.text()+'\n'+path.read_bytes()[:4096].decode('gb18030','replace'))
@@ -489,7 +520,7 @@ class Board(QScrollArea):
         except Exception as exc:
             error=QLabel()
             error.setTextFormat(Qt.PlainText)
-            error.setText(str(exc)+'\n'+spec['path']+'\n可在面板菜单重新定位')
+            error.setText(str(exc)+'\n'+spec['path']+ui_text('\n可在面板菜单重新定位'))
             error.setWordWrap(True)
             error.setAlignment(Qt.AlignCenter)
             return error

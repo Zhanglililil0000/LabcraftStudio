@@ -1,4 +1,5 @@
 """Export selected SFG response columns without changing the source spectrum."""
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 import math
 import re
@@ -75,7 +76,7 @@ def write_csv(path,x,values,component,selected,model=MODEL):
 class ExportDialog(QDialog):
     def __init__(self,parent,record,x,component,source):
         super().__init__(parent)
-        self.setWindowTitle("导出拟合数据 · CSV")
+        self.setWindowTitle(ui_text("导出拟合数据 · CSV"))
         self.setMinimumWidth(470)
         self.record,self.component,self.source=record,component,source
         self.x=x[np.isfinite(x)]
@@ -83,8 +84,8 @@ class ExportDialog(QDialog):
             raise ValueError("没有有效的横坐标")
         form=QFormLayout(self)
         part="总谱" if component is None else ("非共振" if component==0 else f"峰 {component}")
-        form.addRow("拟合记录",QLabel(record["name"]+" · "+part))
-        form.addRow("函数",QLabel(record["model"].split("@")[0]))
+        form.addRow(ui_text("拟合记录"),QLabel(record["name"]+" · "+ui_message(part)))
+        form.addRow(ui_text("函数"),QLabel(record["model"].split("@")[0]))
         row=QHBoxLayout()
         self.fields={}
         for key,label in zip(("Intensity","Real","Imag"),OUTPUTS):
@@ -92,10 +93,10 @@ class ExportDialog(QDialog):
             box.setChecked(True)
             row.addWidget(box)
             self.fields[key]=box
-        form.addRow("输出列",row)
+        form.addRow(ui_text("输出列"),row)
         self.mode=QComboBox()
         self.mode.addItems(["原始采样点","等间距 · 指定点数","等间距 · 指定步长"])
-        form.addRow("采样方式",self.mode)
+        form.addRow(ui_text("采样方式"),self.mode)
         self.start=QLineEdit(str(float(self.x[0])))
         self.stop=QLineEdit(str(float(self.x[-1])))
         self.count=QSpinBox()
@@ -106,7 +107,7 @@ class ExportDialog(QDialog):
                           ("点数（含两端）",self.count),("步长 (cm⁻¹)",self.step)):
             form.addRow(title,box)
         self.hint=QLabel()
-        form.addRow("实际采样",self.hint)
+        form.addRow(ui_text("实际采样"),self.hint)
         self.mode.currentIndexChanged.connect(self.update_grid)
         self.count.valueChanged.connect(self.update_grid)
         for edit in (self.start,self.stop,self.step):
@@ -115,20 +116,20 @@ class ExportDialog(QDialog):
         row=QHBoxLayout()
         self.folder=QLineEdit(str(source.parent))
         row.addWidget(self.folder)
-        browse=QPushButton("浏览…")
+        browse=QPushButton(ui_text("浏览…"))
         browse.clicked.connect(self.browse)
         row.addWidget(browse)
-        form.addRow("保存位置",row)
+        form.addRow(ui_text("保存位置"),row)
         stem=re.sub(r'[<>:"/\\|?*\x00-\x1f]',"_",f"{source.stem}_{record['name']}_{part}")
         self.filename=QLineEdit(stem+".csv")
-        form.addRow("文件名",self.filename)
+        form.addRow(ui_text("文件名"),self.filename)
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
     def browse(self):
-        folder=QFileDialog.getExistingDirectory(self,"保存位置",self.folder.text())
+        folder=QFileDialog.getExistingDirectory(self,ui_text("保存位置"),self.folder.text())
         if folder:
             self.folder.setText(folder)
 
@@ -144,9 +145,9 @@ class ExportDialog(QDialog):
         self.step.setEnabled(mode==2)
         try:
             x=self.grid()
-            self.hint.setText(f"{len(x)} 点 · {x[0]:.10g} → {x[-1]:.10g} cm⁻¹")
+            self.hint.setText(ui_message(f"{len(x)} 点 · {x[0]:.10g} → {x[-1]:.10g} cm⁻¹"))
         except ValueError:
-            self.hint.setText("请检查采样范围、点数或步长")
+            self.hint.setText(ui_text("请检查采样范围、点数或步长"))
 
     def accept(self):
         try:
@@ -164,12 +165,12 @@ class ExportDialog(QDialog):
             selected=[k for k,v in self.fields.items() if v.isChecked()]
             if not selected:
                 raise ValueError("请至少选择一项输出")
-            if path.exists() and QMessageBox.question(self,"覆盖文件",f"覆盖已有文件 {path}？",
+            if path.exists() and QMessageBox.question(self,ui_text("覆盖文件"),ui_message(f"覆盖已有文件 {path}？"),
                     QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
                 return
             write_csv(path,x,self.record["values"],self.component,selected,self.record["model"])
         except (OSError,ValueError) as exc:
-            QMessageBox.warning(self,"无法导出",str(exc))
+            QMessageBox.warning(self,ui_text("无法导出"),ui_message(str(exc)))
             return
-        self.parent().host.statusBar().showMessage(f"已导出至 {path}",6000)
+        self.parent().host.statusBar().showMessage(ui_message(f"已导出至 {path}"),6000)
         super().accept()

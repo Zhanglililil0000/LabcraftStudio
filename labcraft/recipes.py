@@ -1,4 +1,5 @@
 """Plot recipe navigation, persistence and layer restoration."""
+from .ui_language import ui_message, ui_text
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from . import workspace_recipe as wr
 from .browser import BIN
 from .catalog import recipe_stem
 from .history import editing
+from .theme import ui_icon
 
 
 class Recipes:
@@ -35,7 +37,7 @@ class Recipes:
                 node.setToolTip(0,str(path))
                 node.setData(0,Qt.UserRole+1,str(path))
                 node.setFlags((node.flags() | Qt.ItemIsDragEnabled) & ~Qt.ItemIsDropEnabled)
-                node.setIcon(0,self.style().standardIcon(QStyle.SP_FileDialogDetailedView))
+                node.setIcon(0,ui_icon('recipe', 16))
                 self.recipe_items[path]=node
             node=self.recipe_items[path]
             font=node.font(0)
@@ -54,17 +56,17 @@ class Recipes:
         selected=self.folder_for(self.tree.currentItem())
         default=selected if selected in folders else path.parent if path and path.parent in folders else self.cat.recipes
         dialog=QDialog(self)
-        dialog.setWindowTitle('绘图方案另存为' if path else '保存绘图方案')
+        dialog.setWindowTitle(ui_message('绘图方案另存为' if path else '保存绘图方案'))
         dialog.setMinimumWidth(420)
         form=QFormLayout(dialog)
         name=QLineEdit(path.stem+' 副本' if path else '')
         name.selectAll()
-        form.addRow('方案名称',name)
+        form.addRow(ui_text('方案名称'),name)
         combo=QComboBox()
         for folder in folders:
             combo.addItem(folder.relative_to(self.cat.root).as_posix(),folder)
         combo.setCurrentIndex(folders.index(default))
-        form.addRow('保存位置',combo)
+        form.addRow(ui_text('保存位置'),combo)
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -94,7 +96,7 @@ class Recipes:
     def blank_plot(self):
         if not self.cat: return
         if not self.board.flush(): return
-        if (self.layers or self.board.extended) and QMessageBox.question(self,'新建空白绘图','清空当前画布？未保存的修改将丢失。')!=QMessageBox.Yes: return
+        if (self.layers or self.board.extended) and QMessageBox.question(self,ui_text('新建空白绘图'),ui_text('清空当前画布？未保存的修改将丢失。'))!=QMessageBox.Yes: return
         self.tree.setCurrentItem(self.nodes[self.cat.root])
         self.mode.setValue(1)
         self.set_recipe(None)
@@ -144,24 +146,24 @@ class Recipes:
 
     def confirm_workspace_change(self):
         if not self.board.extended or not self.plot_changed(): return True
-        choice=QMessageBox.question(self,'切换工作区','保存当前工作区的修改？',
+        choice=QMessageBox.question(self,ui_text('切换工作区'),ui_text('保存当前工作区的修改？'),
             QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel,QMessageBox.Cancel)
         return choice==QMessageBox.Discard or (choice==QMessageBox.Save and bool(self.save()))
 
     def confirm_plot_exit(self):
         if not self.cat or not self.plot_changed():
-            box=QMessageBox(QMessageBox.Question,'确认退出','确定退出 Labcraft Studio 吗？',
+            box=QMessageBox(QMessageBox.Question,ui_message('确认退出'),ui_message('确定退出 Labcraft Studio 吗？'),
                             QMessageBox.Yes|QMessageBox.Cancel,self)
-            box.button(QMessageBox.Yes).setText('退出')
-            box.button(QMessageBox.Cancel).setText('取消')
+            box.button(QMessageBox.Yes).setText(ui_text('退出'))
+            box.button(QMessageBox.Cancel).setText(ui_text('取消'))
             box.setDefaultButton(QMessageBox.Cancel)
             box.setEscapeButton(QMessageBox.Cancel)
             return box.exec()==QMessageBox.Yes
         name=self.current_recipe.stem if self.current_recipe else '未命名绘图'
-        box=QMessageBox(QMessageBox.Question,'保存绘图',f'退出前要保存「{name}」的更改吗？',
+        box=QMessageBox(QMessageBox.Question,ui_message('保存绘图'),ui_message(f'退出前要保存「{name}」的更改吗？'),
                         QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel,self)
         box.setTextFormat(Qt.PlainText)
-        box.setInformativeText('不保存将丢失本次绘图修改。')
+        box.setInformativeText(ui_text('不保存将丢失本次绘图修改。'))
         for role,label in ((QMessageBox.Save,'保存并退出'),(QMessageBox.Discard,'不保存并退出'),(QMessageBox.Cancel,'取消')):
             box.button(role).setText(label)
         box.setDefaultButton(QMessageBox.Save)
@@ -185,7 +187,7 @@ class Recipes:
             return
         rows=self.layers
         if not rows and not self.current_recipe and not self.plot_changed():
-            self.statusBar().showMessage('请先选择要保存的光谱',4000)
+            self.statusBar().showMessage(ui_text('请先选择要保存的光谱'),4000)
             return
         path=self.current_recipe
         if path and self.board.extended and not self.board.saved:
@@ -223,14 +225,14 @@ class Recipes:
             self.set_recipe(path)
             self.board.saved=wr.comparable(self.board.state()) if self.board.extended else None
             self.record_output(path,previous,state)
-            self.statusBar().showMessage(f'已保存至 {path}',6000)
+            self.statusBar().showMessage(ui_message(f'已保存至 {path}'),6000)
             return path
         except Exception as exc: self.warn(exc)
 
     @editing('打开方案')
     def load(self,checked=False,*,path=None):
         if not self.cat: return
-        path=path or QFileDialog.getOpenFileName(self,'加载方案',str(self.cat.recipes),'JSON (*.json)')[0]
+        path=path or QFileDialog.getOpenFileName(self,ui_text('加载方案'),str(self.cat.recipes),'JSON (*.json)')[0]
         if path:
             try:
                 from .storage import decode
@@ -268,7 +270,7 @@ class Recipes:
     def rename_scheme(self,item):
         if not self.finish_meta(): return
         old=Path(item.data(0,Qt.UserRole+1))
-        name,ok=QInputDialog.getText(self,'重命名绘图方案','方案名称',text=old.stem)
+        name,ok=QInputDialog.getText(self,ui_text('重命名绘图方案'),ui_text('方案名称'),text=old.stem)
         if not ok: return
         try:
             new=self.cat.rename_recipe(old,name)

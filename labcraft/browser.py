@@ -1,3 +1,4 @@
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 
 import numpy as np
@@ -5,10 +6,11 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, QAbstractTableModel, QModelIndex, QThreadPool, QSize, Signal
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QDesktopServices
 from PySide6.QtCore import QUrl
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QListWidget,
     QListWidgetItem, QListView, QTableView, QStackedWidget, QTabWidget, QSlider,
     QToolButton, QMenu, QInputDialog, QPlainTextEdit)
 from .spectra import Bus, Thumb, read
+from .theme import theme_tokens
 
 BIN=Qt.UserRole+2
 
@@ -18,10 +20,7 @@ class Switch(QSlider):
         super().__init__(Qt.Horizontal)
         self.setRange(0,1)
         self.setFixedSize(54,26)
-        self.setStyleSheet("""
-            QSlider::groove:horizontal {height:22px;background:#16778a;border-radius:11px}
-            QSlider::handle:horizontal {width:18px;background:white;border-radius:9px;margin:2px}
-        """)
+        self.setObjectName("modeSwitch")
 
     def mousePressEvent(self,event):
         self.setValue(int(event.position().x()>=self.width()/2))
@@ -64,24 +63,43 @@ class Browser(QWidget):
         self.bus.ready.connect(self.thumb)
         self.generation=0
         layout=QVBoxLayout(self)
-        self.title=QLabel('打开项目后，选择文件夹浏览光谱')
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(0)
+        card=QFrame(self)
+        card.setObjectName("sidebarCard")
+        card_box=QVBoxLayout(card)
+        card_box.setContentsMargins(0,0,0,0)
+        card_box.setSpacing(0)
+        layout.addWidget(card,1)
+
+        head_bar=QFrame(card)
+        head_bar.setObjectName("cardHeader")
+        header=QHBoxLayout(head_bar)
+        header.setContentsMargins(12,9,10,9)
+        header.setSpacing(8)
+        self.title=QLabel(ui_text('打开项目后，选择文件夹浏览光谱'))
+        self.title.setObjectName("cardTitle")
         self.title.setTextFormat(Qt.PlainText)
         self.title.setWordWrap(True)
-        header=QHBoxLayout()
         self.back=QToolButton()
-        self.back.setText('‹ 返回缩略图')
+        self.back.setText(ui_text('‹ 返回缩略图'))
         self.back.hide()
         self.back.clicked.connect(self.return_gallery)
         header.addWidget(self.back)
         header.addWidget(self.title,1)
-        layout.addLayout(header)
+        card_box.addWidget(head_bar)
         self.entries=[]
         self.more=None
         self.gallery_title=''
 
+        body=QVBoxLayout()
+        body.setContentsMargins(8,8,8,8)
+        body.setSpacing(0)
         self.pages=QStackedWidget()
-        layout.addWidget(self.pages)
+        body.addWidget(self.pages,1)
+        card_box.addLayout(body,1)
         self.gallery=QListWidget()
+        self.gallery.setFrameShape(QFrame.NoFrame)
         self.gallery.setViewMode(QListView.IconMode)
         self.gallery.setMovement(QListView.Static)
         self.gallery.setResizeMode(QListView.Adjust)
@@ -93,11 +111,7 @@ class Browser(QWidget):
         self.gallery.itemSelectionChanged.connect(self.selection)
         self.gallery.itemClicked.connect(self.click)
         self.gallery.itemDoubleClicked.connect(self.enlarge)
-        self.gallery.setStyleSheet("""
-            QListWidget::item {border:2px solid transparent;border-radius:6px;padding:4px}
-            QListWidget::item:hover {background:#edf6fa}
-            QListWidget::item:selected {border-color:#087c93;background:#d9f0f6;color:#12546c}
-        """)
+        self.gallery.setObjectName("galleryList")
         self.gallery.setContextMenuPolicy(Qt.CustomContextMenu)
         self.gallery.customContextMenuRequested.connect(self.context)
         self.pages.addWidget(self.gallery)
@@ -107,13 +121,13 @@ class Browser(QWidget):
         self.plot=pg.PlotWidget(viewBox=FixedView(),enableMenu=False)
         frame_plot(self.plot)
         self.plot.showGrid(x=True,y=True,alpha=.14)
-        self.details.addTab(self.plot,'曲线')
+        self.details.addTab(self.plot,ui_text('曲线'))
         table=QTableView()
         self.model=Numbers(table)
         table.setModel(self.model)
         table.horizontalHeader().setDefaultSectionSize(145)
         table.setAlternatingRowColors(True)
-        self.details.addTab(table,'数据表')
+        self.details.addTab(table,ui_text('数据表'))
         # Hidden stacked pages still contribute their minimum size to the canvas.
         self.raw=QPlainTextEdit()
         self.raw.setReadOnly(True)
@@ -203,23 +217,39 @@ class Browser(QWidget):
         node=self.host.preview_node(key)
         if not node: return
         menu=QMenu(self)
-        menu.addAction('放大预览',lambda:self.enlarge(item))
+        menu.addAction(ui_text('放大预览'),lambda:self.enlarge(item))
         if not node.data(0,BIN):
             folder=(self.host.cat.root/key).parent
-            menu.addAction('进入所在目录',lambda:self.locate(key))
-            menu.addAction('在资源管理器中打开',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
+            menu.addAction(ui_text('进入所在目录'),lambda:self.locate(key))
+            menu.addAction(ui_text('在资源管理器中打开'),lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))))
             menu.addSeparator()
-            menu.addAction('进入分析模式',lambda:self.analyze(key))
+            menu.addAction(ui_text('进入分析模式'),lambda:self.analyze(key))
         self.host.preview_actions(menu,node,[i.data(Qt.UserRole) for i in self.gallery.selectedItems()])
         try:
             menu.exec(self.gallery.viewport().mapToGlobal(pos))
         finally:
             menu.deleteLater()
 
+    def translate_more(self):
+        if self.more:
+            tokens=theme_tokens()
+            tile=QPixmap(196,110)
+            tile.fill(QColor(tokens['bg_card_subtle']))
+            painter=QPainter(tile)
+            painter.setPen(QColor(tokens['accent_text']))
+            font=painter.font()
+            font.setPointSize(13)
+            font.setBold(True)
+            painter.setFont(font)
+            painter.drawText(tile.rect(),Qt.AlignCenter,ui_text('＋ 加载全部'))
+            painter.end()
+            self.more.setIcon(QIcon(tile))
+            self.more.setText(ui_text('剩余 {} 张').format(len(self.entries)-self.gallery.count()+1))
+
     def update_title(self):
         total=len(self.entries)
         shown=self.gallery.count()-int(self.more is not None)
-        self.title.setText(f'{self.gallery_title}    /    已显示 {shown} / {total} 个文件')
+        self.title.setText(ui_message(f'{self.gallery_title}    /    已显示 {shown} / {total} 个文件'))
 
     def folder(self,title,entries):
         from collections import Counter
@@ -236,17 +266,8 @@ class Browser(QWidget):
         limit=self.host.thumb_limit
         self.append_entries(min(limit,len(entries)))
         if len(entries)>limit:
-            tile=QPixmap(196,110)
-            tile.fill(QColor('#e4f3f7'))
-            painter=QPainter(tile)
-            painter.setPen(QColor('#086984'))
-            font=painter.font()
-            font.setPointSize(13)
-            font.setBold(True)
-            painter.setFont(font)
-            painter.drawText(tile.rect(),Qt.AlignCenter,'＋ 加载全部')
-            painter.end()
-            self.more=QListWidgetItem(QIcon(tile),f'剩余 {len(entries)-limit} 张',self.gallery)
+            self.more=QListWidgetItem(self.gallery)
+            self.translate_more()
             self.more.setSizeHint(self.gallery.gridSize())
             self.more.setFlags(Qt.ItemIsEnabled)
         self.update_title()
@@ -270,21 +291,23 @@ class Browser(QWidget):
             if path.suffix.lower() not in ('.txt','.csv','.dat','.asc','.tsv'):
                 with path.open('rb') as stream:
                     raw=stream.read(32768)
-                self.raw.setPlainText(raw.decode('utf-8-sig',errors='replace') if b'\0' not in raw else '不支持预览此文件类型')
+                self.raw.setPlainText(raw.decode('utf-8-sig',errors='replace') if b'\0' not in raw else ui_text('不支持预览此文件类型'))
                 self.pages.setCurrentWidget(self.raw)
                 return
             labels,a=read(path)
-            self.title.setText(f'{name}    ·    {len(a)} 行 × {len(labels)} 列')
+            self.title.setText(ui_message(f'{name}    ·    {len(a)} 行 × {len(labels)} 列'))
             self.plot.clear()
             self.plot.setLabel('bottom',labels[0])
             self.plot.setLabel('left',labels[1] if len(labels)==2 else 'Intensity')
+            tokens=theme_tokens()
+            palette=['#4ca3ff','#ffa21f','#c084fc','#34d399'] if tokens['is_dark'] else ['#004990','#cb5b23','#8051a4','#148772']
             for i in range(1,min(a.shape[1],9)):
-                c=['#086984','#cb5b23','#8051a4','#148772'][(i-1)%4]
+                c=palette[(i-1)%4]
                 self.plot.plot(a[:,0],a[:,i],pen=pg.mkPen(c,width=1.5),autoDownsample=True)
             self.plot.autoRange()
             self.model.load(labels,a)
             self.pages.setCurrentWidget(self.details)
-            if len(labels)>9: self.title.setText(self.title.text()+' · 曲线预览前 8 个 Y 列')
+            if len(labels)>9: self.title.setText(self.title.text()+ui_text(' · 曲线预览前 8 个 Y 列'))
         except Exception as exc:
             self.raw.setPlainText(str(exc))
             self.pages.setCurrentWidget(self.raw)
@@ -295,39 +318,68 @@ class Browsing:
         self.start_buttons=QWidget()
         row=QHBoxLayout(self.start_buttons)
         row.setContentsMargins(0,0,0,0)
-        from PySide6.QtWidgets import QPushButton
-        for text,fn in [('新建项目',self.new_project),('打开项目',self.choose),('打开文件夹',self.choose_folder)]:
-            button=QPushButton(text)
+        from PySide6.QtWidgets import QFrame, QPushButton
+        from .theme import ui_icon
+        for i, (text, fn) in enumerate([('新建项目',self.new_project),('打开项目',self.choose),('打开文件夹',self.choose_folder)]):
+            button=QPushButton(ui_text(text))
+            if i == 0:
+                button.setObjectName("primary")
             button.clicked.connect(fn)
             row.addWidget(button)
         nav.addWidget(self.start_buttons)
-        self.mode_panel=QWidget()
+        self.mode_panel=QFrame()
+        self.mode_panel.setObjectName("modeCard")
         row=QHBoxLayout(self.mode_panel)
-        row.setContentsMargins(0,0,0,0)
+        row.setContentsMargins(3,3,3,3)
+        row.setSpacing(3)
         self.mode=Switch()
-        for i,text in enumerate(('浏览','分析')):
+        self.mode.hide()
+        self.mode_buttons=[]
+        from PySide6.QtWidgets import QSizePolicy
+        from .theme import install_hover_tooltips
+        for i,(text,icon_name,tip) in enumerate((
+            ('浏览','layout_grid','浏览模式 (Ctrl+1)'),
+            ('分析','spectrum','分析模式 (Ctrl+2)'),
+        )):
             button=QToolButton()
-            button.setText(text)
+            button.setText(ui_text(text))
+            button.setIcon(ui_icon(icon_name, 14))
+            button.setIconSize(QSize(14,14))
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            button.setMinimumHeight(30)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setChecked(i==0)
+            button.setToolTip(ui_text(tip))
             button.clicked.connect(lambda checked=False,v=i:self.mode.setValue(v))
-            row.addWidget(button)
-            if not i: row.addWidget(self.mode)
+            row.addWidget(button, 1)
+            self.mode_buttons.append((button, icon_name))
+        install_hover_tooltips(self.mode_panel)
         nav.addWidget(self.mode_panel)
         self.mode_panel.hide()
         self.mode.valueChanged.connect(self.change_mode)
 
     def change_mode(self,index):
+        for i, (btn, _icon) in enumerate(getattr(self, 'mode_buttons', ())):
+            btn.setChecked(i == int(bool(index)))
         node=self.tree.currentItem()
         if index and node and node.data(0,BIN):
             self.mode.setValue(0)
-            self.statusBar().showMessage('请先还原回收站数据，或选中项目内文件。',4000)
+            self.statusBar().showMessage(ui_text('请先还原回收站数据，或选中项目内文件。'),4000)
             return
         self.layer_button.setVisible(bool(index))
-        self.statusBar().showMessage('分析模式' if index else '浏览模式 · 预览不改变图层')
-        for tool in self.analysis_tools: tool.setVisible(bool(index))
-        self.hint.setText('拖到绘图区或双击添加图层' if index else '单击选中 · 双击放大 · 右键分析')
+        self.statusBar().showMessage(ui_message('分析模式' if index else '浏览模式 · 预览不改变图层'))
+        from .theme import show_toolbar_labels
+        group_acts = set(getattr(self, '_bar_group_actions', ()))
+        for tool in self.analysis_tools:
+            tool.setVisible(bool(index) and (tool not in group_acts or show_toolbar_labels()))
+        self.hint.setText(ui_message(ui_text('拖到绘图区或双击添加图层') if index else ui_text('单击选中 · 双击放大 · 右键分析')))
         self.center.setCurrentIndex(index)
         self.tabs.setVisible(bool(index) and self.active_plot is not self.idle_plot)
         self.asset_info.setVisible(bool(index) and self.active_plot is self.idle_plot)
+        if hasattr(self, 'lower_card'):
+            self.lower_card.setVisible(bool(index))
         if index: self.browser.cancel()
         else: self.preview_current()
 
@@ -355,7 +407,7 @@ class Browsing:
         if deleted=='bin':
             self.browser.folder('项目回收站',[(k,self.cat.root/k) for k in self.bin_items])
         elif deleted:
-            self.browser.file(self.cat.root/deleted,'回收站 · '+self.recycled.get(deleted,deleted))
+            self.browser.file(self.cat.root/deleted,ui_text('回收站 · ')+self.recycled.get(deleted,deleted))
         elif key:
             self.browser.file(self.cat.root/key,key)
         else:
@@ -368,26 +420,26 @@ class Browsing:
         deleted=node.data(0,BIN)
         if deleted:
             if deleted=='bin':
-                menu.addAction('清空回收站…',self.empty_bin).setEnabled(bool(self.bin_items))
+                menu.addAction(ui_text('清空回收站…'),self.empty_bin).setEnabled(bool(self.bin_items))
             else:
-                menu.addAction('还原到原位置',lambda:self.restore_file(deleted))
+                menu.addAction(ui_text('还原到原位置'),lambda:self.restore_file(deleted))
                 if selected is None:
                     selected=[i.data(0,BIN) for i in self.tree.selectedItems()]
                 keys=tuple(k for k in selected if k in self.bin_items) if deleted in selected else (deleted,)
                 label=f'彻底删除所选 {len(keys)} 个文件…' if len(keys)>1 else '彻底删除…'
-                menu.addAction(label,lambda:self.delete_from_bin(keys))
+                menu.addAction(ui_message(label),lambda:self.delete_from_bin(keys))
         else:
             key=node.data(0,Qt.UserRole)
             if key:
-                menu.addAction('创建新图层…',lambda:self.named_layer(key))
+                menu.addAction(ui_text('创建新图层…'),lambda:self.named_layer(key))
                 if str(key).lower().endswith('.csv'):
-                    menu.addAction('编辑 CSV 表头…',lambda:self.edit_header(key))
-                menu.addAction('创建数据备份',lambda:self.backup_data(key))
-                menu.addAction('去除宇宙射线 / 异常点…',lambda:self.clean_data(key))
+                    menu.addAction(ui_text('编辑 CSV 表头…'),lambda:self.edit_header(key))
+                menu.addAction(ui_text('创建数据备份'),lambda:self.backup_data(key))
+                menu.addAction(ui_text('去除宇宙射线 / 异常点…'),lambda:self.clean_data(key))
 
     def named_layer(self,key):
         if key not in self.cat.files: return
-        name,ok=QInputDialog.getText(self,'创建新图层','图层名称',text=Path(key).stem)
+        name,ok=QInputDialog.getText(self,ui_text('创建新图层'),ui_text('图层名称'),text=Path(key).stem)
         if not ok: return
         if not name.strip(): return self.warn('请输入图层名称')
         self.tree.setCurrentItem(self.items[key])

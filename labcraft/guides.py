@@ -1,5 +1,7 @@
+from .ui_language import ui_text
 from .history import editing
 from .plotting import fonts
+from .theme import theme_tokens
 import math
 from functools import partial
 
@@ -22,7 +24,11 @@ class Note(QGraphicsTextItem):
         self.index=index
         self.note=data
         self.setPlainText(data['text'])
-        self.setDefaultTextColor(QColor(data['color']))
+        tokens = theme_tokens()
+        color = data['color']
+        if tokens['is_dark'] and color.lower() in ('#20384c', '#152c40', '#000000'):
+            color = tokens['plot_fg']
+        self.setDefaultTextColor(QColor(color))
         font=self.font()
         font.setPointSize(data['size'])
         self.setFont(font)
@@ -65,23 +71,23 @@ class Note(QGraphicsTextItem):
 class TextDialog(QDialog):
     def __init__(self,parent,data,count):
         super().__init__(parent)
-        self.setWindowTitle('图内说明文本')
+        self.setWindowTitle(ui_text('图内说明文本'))
         self.setMinimumWidth(380)
         form=QFormLayout(self)
         self.content=QPlainTextEdit()
         self.content.setPlainText(data['text'])
-        self.content.setPlaceholderText('输入说明，支持多行')
+        self.content.setPlaceholderText(ui_text('输入说明，支持多行'))
         form.addRow(self.content)
         self.size_box=QSpinBox()
         self.size_box.setRange(6,48)
         self.size_box.setSuffix(' pt')
         self.size_box.setValue(data['size'])
-        form.addRow('字号',self.size_box)
+        form.addRow(ui_text('字号'),self.size_box)
         self.target=QSpinBox()
         self.target.setRange(1,max(count,data['panel']+1))
         self.target.setValue(data['panel']+1)
-        form.addRow('子图序号',self.target)
-        form.addRow(QLabel('从上到下或从左到右编号。添加后可在图中拖动。'))
+        form.addRow(ui_text('子图序号'),self.target)
+        form.addRow(QLabel(ui_text('从上到下或从左到右编号。添加后可在图中拖动。')))
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         ok=buttons.button(QDialogButtonBox.Ok)
         ok.setEnabled(bool(data['text']))
@@ -103,10 +109,10 @@ class Guides(QWidget):
         layout=QVBoxLayout(self)
         buttons=QHBoxLayout()
         for title,axis in [('＋ 竖线  X','x'),('＋ 横线  Y','y')]:
-            button=QPushButton(title)
+            button=QPushButton(ui_text(title))
             button.clicked.connect(lambda checked=False,k=axis:self.add(k))
             buttons.addWidget(button)
-        add_text=QPushButton('＋ 文本')
+        add_text=QPushButton(ui_text('＋ 文本'))
         add_text.clicked.connect(self.add_text)
         buttons.addWidget(add_text)
         layout.addLayout(buttons)
@@ -120,22 +126,22 @@ class Guides(QWidget):
         form.setContentsMargins(0,0,0,0)
         self.value=QLineEdit()
         self.value.editingFinished.connect(self.coordinate)
-        self.axis=QLabel('坐标')
+        self.axis=QLabel(ui_text('坐标'))
         form.addWidget(self.axis,0,0)
         form.addWidget(self.value,0,1,1,2)
-        remove=QPushButton('移除')
+        remove=QPushButton(ui_text('移除'))
         remove.clicked.connect(self.remove)
         form.addWidget(remove,0,3)
-        self.color=QPushButton('颜色')
+        self.color=QPushButton(ui_text('颜色'))
         self.color.clicked.connect(self.pick)
         self.style=QComboBox()
-        self.style.addItems(['虚线','实线','点线','点划线'])
+        self.style.addItems([ui_text(item) for item in ['虚线','实线','点线','点划线']])
         self.width=QDoubleSpinBox()
         self.width.setRange(.2,10)
         self.width.setSingleStep(.2)
         self.width.setSuffix(' px')
-        self.label=QCheckBox('显示坐标')
-        self.lock=QCheckBox('锁定位置')
+        self.label=QCheckBox(ui_text('显示坐标'))
+        self.lock=QCheckBox(ui_text('锁定位置'))
         self.style.currentIndexChanged.connect(self.update_style)
         self.width.valueChanged.connect(self.update_style)
         self.label.toggled.connect(self.update_style)
@@ -145,7 +151,7 @@ class Guides(QWidget):
         form.addWidget(self.width,1,2,1,2)
         form.addWidget(self.label,2,0,1,2)
         form.addWidget(self.lock,2,2,1,2)
-        self.edit_note=QPushButton('编辑文本…')
+        self.edit_note=QPushButton(ui_text('编辑文本…'))
         self.edit_note.clicked.connect(self.edit_text)
         form.addWidget(self.edit_note,0,0,1,3)
         self.list.itemDoubleClicked.connect(lambda item:self.edit_text())
@@ -159,7 +165,7 @@ class Guides(QWidget):
     @editing('添加说明文本')
     def add_text(self):
         if not self.host.plots:
-            self.host.statusBar().showMessage('请先添加可见的光谱图层',4000)
+            self.host.statusBar().showMessage(ui_text('请先添加可见的光谱图层'),4000)
             return
         self.host.tabs.setCurrentWidget(self)
         self.text_dialog(None)
@@ -170,8 +176,10 @@ class Guides(QWidget):
         if i>=0 and self.items[i]['axis']=='text': self.text_dialog(i)
 
     def text_dialog(self,i):
+        tokens = theme_tokens()
+        default_color = tokens['plot_fg'] if tokens['is_dark'] else '#20384c'
         data=self.items[i] if i is not None else dict(axis='text',text='',x=.5,y=.3,
-                panel=0,size=12,color='#20384c',lock=False,visible=True)
+                panel=0,size=12,color=default_color,lock=False,visible=True)
         dialog=TextDialog(self,data,len(self.host.plots))
         if dialog.exec():
             data.update(text=dialog.content.toPlainText().strip(),size=dialog.size_box.value(),
@@ -186,7 +194,7 @@ class Guides(QWidget):
     @editing('辅助线')
     def add(self,axis):
         if not self.host.plots:
-            self.host.statusBar().showMessage('请先添加可见的光谱图层',4000)
+            self.host.statusBar().showMessage(ui_text('请先添加可见的光谱图层'),4000)
             return
         self.host.tabs.setCurrentWidget(self)
         lo,hi=self.host.plots[0].viewRange()[int(axis=='y')]
@@ -215,8 +223,8 @@ class Guides(QWidget):
 
     @staticmethod
     def caption(g):
-        if g['axis']=='text': return f"文本 · 图 {g['panel']+1}   "+next(iter(g['text'].splitlines()),'')
-        return ('竖线   X = ' if g['axis']=='x' else '横线   Y = ')+str(g['value'])
+        if g['axis']=='text': return ui_text('文本 · 图 {}   ').format(g['panel']+1)+next(iter(g['text'].splitlines()),'')
+        return ui_text('竖线   X = ' if g['axis']=='x' else '横线   Y = ')+str(g['value'])
 
     def select(self,i):
         self.editor.setEnabled(i>=0)
@@ -252,7 +260,7 @@ class Guides(QWidget):
             if not math.isfinite(value): raise ValueError
         except ValueError:
             self.select(i)
-            self.host.statusBar().showMessage('请输入有效的数值坐标',4000)
+            self.host.statusBar().showMessage(ui_text('请输入有效的数值坐标'),4000)
             return
         if value!=self.items[i]['value']:
             self.items[i]['value']=value

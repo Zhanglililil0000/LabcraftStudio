@@ -3,7 +3,9 @@
 __pycache__/
 build/
 dist/
+release/
 *.spec
+!packaging/*.spec
 *.sqlite*
 *.local.json
 .history/

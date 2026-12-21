@@ -1,4 +1,5 @@
 """Labcraft Studio application entry point and project workspace."""
+from .ui_language import ui_message, ui_text, configure_language, add_language_menu
 import sys
 from pathlib import Path
 
@@ -7,14 +8,14 @@ from PySide6.QtCore import (
     QFileSystemWatcher, QItemSelectionModel, QSize, QTimer, QUrl,
     Qt,
 )
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
     QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QPlainTextEdit, QProgressDialog, QScrollArea, QSizePolicy,
     QSplitter, QStyle, QToolButton, QTreeWidgetItem, QVBoxLayout,
-    QWidget,
+    QWidget, QFrame,
 )
 import pyqtgraph as pg
 
@@ -32,23 +33,37 @@ from .file_tree import FileTree, plot_plans_icon
 from .processing import Processing
 from .recycle import Recycle
 from .importer import import_one, sources
+from .theme import (ThemeSwitcher, apply_theme, cycle_theme, install_hover_tooltips, set_toolbar_labels,
+                    show_toolbar_labels, theme_notifier, theme_tokens, ui_icon)
 
 
 class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,History,Layers,QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1340,810)
-        self.setWindowTitle('Labcraft Studio   ·   Manage    View    Plot')
+        self.setWindowTitle(ui_text('Labcraft Studio   ·   管理    浏览    绘图'))
         self.setAcceptDrops(True)
         self.cat = None
         self.start_history()
-        pg.setConfigOptions(background='w',foreground='#33465b',antialias=True)
-        split=QSplitter()
-        self.setCentralWidget(split)
+        tokens = theme_tokens()
+        pg.setConfigOptions(background=tokens['plot_bg'],foreground=tokens['plot_fg'],antialias=True)
+        self.outer_split=QSplitter(Qt.Vertical)
+        self.outer_split.setChildrenCollapsible(False)
+        self.outer_split.setContentsMargins(10,10,10,10)
+        self.setCentralWidget(self.outer_split)
+        split=QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        self.main_split=split
+        self.outer_split.addWidget(split)
+        self._compact_layout=False
         left=QWidget()
-        nav=QVBoxLayout(left)
+        left.setMinimumWidth(220)
+        left_col=QVBoxLayout(left)
+        left_col.setContentsMargins(0,0,0,0)
+        left_col.setSpacing(10)
         split.addWidget(left)
         self.tree=FileTree()
+        self.tree.setObjectName('projectTree')
         self.tree.setDragEnabled(True)
         self.tree.setDragDropMode(QAbstractItemView.DragDrop)
         self.tree.setAcceptDrops(True)
@@ -57,7 +72,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.tree.setHeaderHidden(True)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setUniformRowHeights(True)
-        self.tree.setIndentation(17)
+        self.tree.setIndentation(16)
         self.tree.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -65,7 +80,31 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.tree.itemClicked.connect(self.toggle_folder)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.context)
-        self.project_controls(nav)
+        self.project_controls(left_col)
+
+        left_card=QFrame(left)
+        left_card.setObjectName('sidebarCard')
+        card_box=QVBoxLayout(left_card)
+        card_box.setContentsMargins(0,0,0,10)
+        card_box.setSpacing(8)
+        card_head=QFrame(left_card)
+        card_head.setObjectName('cardHeader')
+        head_row=QHBoxLayout(card_head)
+        head_row.setContentsMargins(12,9,10,9)
+        card_title=QLabel(ui_text('项目文件'))
+        card_title.setObjectName('cardTitle')
+        self.count=QLabel()
+        self.count.setObjectName('countBadge')
+        head_row.addWidget(card_title,1)
+        head_row.addWidget(self.count)
+        card_box.addWidget(card_head)
+
+        nav=QVBoxLayout()
+        nav.setContentsMargins(10,0,10,0)
+        nav.setSpacing(8)
+        card_box.addLayout(nav,1)
+        left_col.addWidget(left_card,1)
+
         self.bin_items={}
         self.watcher=QFileSystemWatcher(self)
         self.timer=QTimer(self)
@@ -79,27 +118,30 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.nodes={}
         self.search=QLineEdit()
         self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText('文件夹、文件名、实验条件…')
+        self.search.setPlaceholderText(ui_text('文件夹、文件名、实验条件…'))
+        self._search_action = self.search.addAction(ui_icon('search', 14), QLineEdit.LeadingPosition)
         nav.addWidget(self.search)
-        self.count=QLabel()
-        nav.addWidget(self.count)
         nav.addWidget(self.tree,1)
         self.hint=QLabel()
+        self.hint.setObjectName('hintFooter')
+        self.hint.setWordWrap(True)
         nav.addWidget(self.hint)
         self.tree.itemDoubleClicked.connect(self.activate_node)
         side=QWidget()
         panel=QVBoxLayout(side)
         self.info=QLabel()
+        self.info.setProperty('userText',True)
         self.info.setTextFormat(Qt.PlainText)
         self.info.setWordWrap(True)
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.info.setStyleSheet('font-weight:600;color:#12617b;padding:2px')
+        self.info.setProperty('role','accentTitle')
         self.info.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         head=QHBoxLayout()
         head.addWidget(self.info,1)
         self.add_field=QToolButton()
-        self.add_field.setText('＋ 添加字段')
+        self.add_field.setText(ui_text('＋ 添加字段'))
         self.add_field.setPopupMode(QToolButton.InstantPopup)
+        self.add_field.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.field_menu=QMenu(self.add_field)
         self.add_field.setMenu(self.field_menu)
         head.addWidget(self.add_field)
@@ -113,6 +155,9 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.meta_timer.setSingleShot(True)
         self.meta_timer.timeout.connect(self.flush_meta)
         self.form=QFormLayout()
+        self.form.setVerticalSpacing(5)
+        self.form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         panel.addLayout(self.form)
         for key,title,hint in [
             ('kind','数据类型','请选择'),
@@ -131,27 +176,29 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 editor=box.lineEdit()
                 if key=='kind':
                     editor.setReadOnly(True)
-                    box.addItems(['SFG','SHG','Raman','IR-AS','time-dependent','其他'])
+                    box.setProperty('localizedChoices',True)
+                    for choice in ('SFG','SHG','Raman','IR-AS','time-dependent','其他'):
+                        box.addItem(ui_text(choice),choice)
                     box.activated.connect(self.change_kind)
                 else:
                     box.activated.connect(lambda _:self.queue_meta('pol'))
             else:
                 box=editor=QLineEdit()
-            editor.setPlaceholderText(hint)
+            editor.setPlaceholderText(ui_text(hint))
             editor.textEdited.connect(lambda _,k=key:self.queue_meta(k))
             editor.editingFinished.connect(self.flush_meta)
             if key=='rate':
                 editor.editingFinished.connect(self.collapse_empty_rate)
             self.fields[key]=(box,editor,hint)
-            self.form.addRow(title,box)
+            self.form.addRow(ui_text(title),box)
             if key not in self.basic:
-                action=self.field_menu.addAction(title)
+                action=self.field_menu.addAction(ui_text(title))
                 action.setCheckable(True)
                 action.triggered.connect(lambda visible,k=key:self.toggle_field(k,visible))
                 self.field_actions[key]=(action,title)
                 self.form.setRowVisible(box,False)
         self.meta_status=QLabel()
-        self.meta_status.setStyleSheet('color:#496879;padding:0px')
+        self.meta_status.setProperty('role','secondary')
         self.meta_status.setWordWrap(True)
         panel.addWidget(self.meta_status)
         panel.addStretch()
@@ -161,26 +208,28 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         right=self.workspace(split,scroll)
         split.setStretchFactor(1,1)
         split.setSizes([255,735,350])
-        self.bar=self.addToolBar('光谱工具')
+        self.bar=self.addToolBar(ui_text('光谱工具'))
         self.bar.setMovable(False)
+        self.bar.setFloatable(False)
         self.layoutMode=QComboBox()
-        self.layoutMode.addItems(['叠加','上下并排','左右并排'])
+        for mode in ('叠加','上下并排','左右并排'):
+            self.layoutMode.addItem(ui_text(mode), mode)
         self.layoutMode.currentIndexChanged.connect(self.options)
-        menus=[self.menuBar().addMenu(t) for t in ['文件','文件夹','绘图','视图','帮助']]
+        menus=[self.menuBar().addMenu(ui_text(t)) for t in ['文件','文件夹','绘图','视图','帮助']]
         tools={}
         def action(i,title,fn,key='',tool=False):
-            a=menus[i].addAction(title)
+            a=menus[i].addAction(ui_text(title))
             a.triggered.connect(fn)
             if key: a.setShortcut(key)
             if tool: tools[title]=a
             return a
-        edit=QMenu('编辑',self)
+        edit=QMenu(ui_text('编辑'),self)
         self.menuBar().insertMenu(menus[1].menuAction(),edit)
-        self.undo_action=edit.addAction('撤回')
+        self.undo_action=edit.addAction(ui_text('撤回'))
         self.undo_action.setShortcut('Ctrl+Z')
         self.undo_action.triggered.connect(self.undo)
         self.history_label()
-        pref=edit.addAction('首选项…')
+        pref=edit.addAction(ui_text('首选项…'))
         pref.setShortcut('Ctrl+,')
         pref.triggered.connect(self.preferences)
         action(0,'新建项目',self.new_project,'Ctrl+N')
@@ -211,92 +260,235 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         action(1,'重命名',self.rename_item)
         action(1,'移至项目回收站',self.delete_items)
         action(2,'添加图层',self.add_selected,'Ctrl+D',True)
-        action(2,'移除当前图层',self.remove_layer)
+        action(2,'移除当前图层',self.remove_layer,'Ctrl+Backspace')
         action(2,'添加竖线',lambda:self.guides.add('x'),'Alt+V')
-        action(2,'添加说明文本…',lambda:self.guides.add_text())
+        action(2,'添加说明文本…',lambda:self.guides.add_text(),'Alt+T')
         action(2,'添加横线',lambda:self.guides.add('y'),'Alt+H')
-        action(2,'色系',self.choose_palette,'',True)
+        action(2,'色系',self.choose_palette,'Ctrl+Shift+P',True)
         action(2,'绘图区字号…',self.edit_plot_fonts)
         action(2,'绘图范围',self.edit_ranges,'Ctrl+R',True)
         action(2,'自适应',self.fit,'Home',True)
         action(0,'导出图形',self.output,'Ctrl+E',True)
         self.plot_actions=list(menus[2].actions())[1:]+[tools['导出图形']]
-        action(2,'工作区布局…',self.board.layout_dialog,'',True)
+        action(2,'工作区布局…',self.board.layout_dialog,'Ctrl+Shift+L',True)
         action(0,'导出工作区',self.export_workspace,'Ctrl+Shift+E',True)
         action(0,'退出',self.close,'Ctrl+Q')
 
         self.bar.setIconSize(QSize(16,16))
-        self.bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.bar.setContentsMargins(0,0,0,0)
+        self.bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if show_toolbar_labels() else Qt.ToolButtonIconOnly)
+        self._themed_icons = []
+        self._bar_group_actions = []
+        def bind_icon(item, icon_name):
+            self._themed_icons.append((item, icon_name))
+            item.setIcon(ui_icon(icon_name, 16))
         def group(title,entries):
             if self.bar.actions(): self.bar.addSeparator()
-            head=QLabel(title)
+            head=QLabel(ui_text(title))
             head.setObjectName('group')
-            self.bar.addWidget(head)
-            for name,icon in entries:
+            head_act = self.bar.addWidget(head)
+            head_act.setVisible(show_toolbar_labels())
+            self._bar_group_actions.append(head_act)
+            for name,icon_name in entries:
                 item=tools[name] if name in tools else self.undo_action
-                item.setIcon(self.style().standardIcon(icon))
+                bind_icon(item, icon_name)
                 self.bar.addAction(item)
-        group('文件',[('导入数据',QStyle.SP_DialogOpenButton),('新建文件夹',QStyle.SP_FileDialogNewFolder),('刷新',QStyle.SP_BrowserReload)])
-        group('编辑',[('撤回',QStyle.SP_ArrowBack),('添加图层',QStyle.SP_FileDialogListView)])
+        group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('刷新','refresh')])
+        group('编辑',[('撤回','undo'),('添加图层','layers_plus')])
         self.browse_cut=len(self.bar.actions())-1
         group('绘图',[])
+        bind_icon(tools['工作区布局…'], 'layout_grid')
         self.bar.addAction(tools['工作区布局…'])
         self.bar.addWidget(self.layoutMode)
-        for name,icon in [('色系',QStyle.SP_DialogResetButton),('绘图范围',QStyle.SP_FileDialogDetailedView),('自适应',QStyle.SP_TitleBarMaxButton)]:
+        for name,icon_name in [('色系',None),('绘图范围','axis_range'),('自适应','fit')]:
             if name=='色系':
                 from .palettes import swatch, colors_for
                 tools[name].setIcon(swatch(colors_for('分类对比',4), 20))
-            else: tools[name].setIcon(self.style().standardIcon(icon))
+            else: bind_icon(tools[name], icon_name)
             self.bar.addAction(tools[name])
-        group('输出',[('导出图形',QStyle.SP_DialogSaveButton),('导出工作区',QStyle.SP_FileDialogListView)])
-        for title,widget in [('文件浏览器',left),('右侧面板',right)]:
-            a=menus[3].addAction(title)
+        group('输出',[('导出图形','export_img'),('导出工作区','export_doc')])
+        for title,widget,key in [('文件浏览器',left,'Ctrl+B'),('右侧面板',right,'Ctrl+Shift+B')]:
+            a=menus[3].addAction(ui_text(title))
             a.setCheckable(True)
             a.setChecked(True)
+            a.setShortcut(key)
             a.toggled.connect(widget.setVisible)
+        menus[3].addSeparator()
+        action(3,'浏览模式',lambda:self.cat and self.mode.setValue(0),'Ctrl+1')
+        action(3,'分析模式',lambda:self.cat and self.mode.setValue(1),'Ctrl+2')
+        action(3,'切换主题',lambda:cycle_theme(persist=True),'Ctrl+T')
+        menus[3].addSeparator()
+        self.toolbar_labels_action = menus[3].addAction(ui_text('显示工具栏文字'))
+        self.toolbar_labels_action.setCheckable(True)
+        self.toolbar_labels_action.setChecked(show_toolbar_labels())
+        self.toolbar_labels_action.toggled.connect(lambda checked: set_toolbar_labels(checked, persist=True))
         from .fit_panel import library
-        edit.addAction('拟合函数库…',lambda:library(self))
+        edit.addAction(ui_text('拟合函数库…'),lambda:library(self))
+        action(4,'快捷键一览',self.show_shortcuts,'F1')
         action(4,'光谱对比说明',lambda:QMessageBox.information(self,'Labcraft Studio',
-            '拖动文件至画布，或双击添加图层。勾选控制显示，拖动调整顺序。删除图层不影响文件。'))
+            ui_text('拖动文件至画布，或双击添加图层。勾选控制显示，拖动调整顺序。删除图层不影响文件。')))
+        self._split_h_shortcut = QShortcut(QKeySequence('Ctrl+\\'), self)
+        self._split_h_shortcut.activated.connect(lambda: self.mode.value() and self.board.divide('horizontal'))
+        self._split_v_shortcut = QShortcut(QKeySequence('Ctrl+Shift+\\'), self)
+        self._split_v_shortcut.activated.connect(lambda: self.mode.value() and self.board.divide('vertical'))
         self.search.textChanged.connect(self.filter_tree)
         self.tree.itemSelectionChanged.connect(self.inspect)
         self.tree.currentItemChanged.connect(self.preview_current)
         self.analysis_tools=self.bar.actions()[self.browse_cut:]
         self.analysis_tools.remove(tools["添加图层"])
         self.layer_button=self.bar.widgetForAction(tools["添加图层"])
+        corner = QWidget(self.menuBar())
+        corner.setFixedSize(84, 26)
+        corner_layout = QHBoxLayout(corner)
+        corner_layout.setContentsMargins(0, 2, 8, 2)
+        corner_layout.setSpacing(0)
+        self.theme_switcher = ThemeSwitcher(corner)
+        corner_layout.addWidget(self.theme_switcher)
+        self.menuBar().setCornerWidget(corner, Qt.TopRightCorner)
+        theme_notifier().changed.connect(self.refresh_theme_visuals)
         self.board.rebuild()
         self.change_mode(0)
-        self.setStyleSheet("""
-        QWidget {color:#20384c;background:#f4f7fa;font:10pt 'Microsoft YaHei UI'}
-        QMenuBar,QMenu,QToolBar,QHeaderView::section {background:white;border:none;padding:5px}
-        QMenu::item {padding:7px 28px}
-        QMenu::item:selected,QMenuBar::item:selected,QToolButton:hover {background:#d9eef3}
-        QLabel,QToolButton {padding:5px}
-        QTreeWidget,QListWidget,QComboBox,QLineEdit {background:white;border:1px solid #d5dfe7;border-radius:5px;padding:4px}
-        QTreeWidget::item,QListWidget::item {padding:6px}
-        QTreeWidget::item:selected,QListWidget::item:selected {background:#d4ecf4;color:#005e78}
-        QPushButton {background:#086984;color:white;padding:8px;border-radius:5px}
-        QSplitter::handle {background:#dae3e9}
-        QToolBar {background:#ffffff;spacing:4px;padding:6px;border-bottom:1px solid #d6e0e8}
-        QToolBar::separator {background:#d5dfe7;width:1px;margin:5px 7px}
-        QToolBar QLabel#group {font-size:9pt;color:#587287;padding:3px}
-        QToolBar QToolButton {border-radius:5px;background:#edf3f7;padding:6px 9px;color:#1d455e}
-        QToolBar QToolButton:hover {background:#d4ebf3}
-        QToolBar QToolButton:pressed {background:#badce8}
-        QToolBar QToolButton:disabled {color:#9aadba;background:#f5f7fa}
-        QToolTip {background:white;color:#20384c}
-        """)
+        self.sync_toolbar_tooltips()
         self.refresh()
+
+    def sync_toolbar_tooltips(self):
+        self.bar.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+        for item, _icon_name in getattr(self, '_themed_icons', ()):
+            title = (item.text() or '').replace('&', '').rstrip('….').strip()
+            shortcut = item.shortcut().toString()
+            tip = f"{title} ({shortcut})" if (shortcut and shortcut not in title) else title
+            if tip:
+                item.setToolTip(tip)
+                widget = self.bar.widgetForAction(item)
+                if widget is not None:
+                    widget.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+                    widget.setToolTip(tip)
+        for act in self.bar.actions():
+            if not act.isSeparator():
+                w = self.bar.widgetForAction(act)
+                if isinstance(w, QToolButton):
+                    w.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+                    if not w.toolTip():
+                        title = (act.text() or '').replace('&', '').rstrip('….').strip()
+                        if title:
+                            act.setToolTip(title)
+                            w.setToolTip(title)
+        if hasattr(self, 'layoutMode'):
+            self.layoutMode.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+            self.layoutMode.setToolTip(ui_text('绘图模式'))
+        for (btn, _icon), tip in zip(getattr(self, 'mode_buttons', ()), ('浏览模式 (Ctrl+1)', '分析模式 (Ctrl+2)')):
+            btn.setToolTip(ui_text(tip))
+        install_hover_tooltips(self.bar)
+
+    def show_shortcuts(self):
+        QMessageBox.information(
+            self,
+            ui_text('快捷键一览'),
+            ui_text(
+                '项目与文件：\n'
+                '  Ctrl+N  新建项目 · Ctrl+O  打开项目 · Ctrl+Shift+O  打开文件夹\n'
+                '  Ctrl+I  导入数据 · Ctrl+Shift+I  导入文件夹 · Ctrl+Shift+N  新建文件夹\n'
+                '  Ctrl+S  保存绘图方案 · Ctrl+Shift+S  另存为 · Ctrl+L  打开绘图方案\n'
+                '  F5  刷新 · Ctrl+F  搜索 · F2  重命名 · Delete  移至回收站\n\n'
+                '模式与视图：\n'
+                '  Ctrl+1  浏览模式 · Ctrl+2  分析模式 · Ctrl+T  切换主题\n'
+                '  Ctrl+B  文件浏览器 · Ctrl+Shift+B  右侧面板 · Esc  退出面板最大化\n\n'
+                '分析与绘图：\n'
+                '  Ctrl+D  添加图层 · Ctrl+Backspace  移除当前图层 · Ctrl+Z  撤回\n'
+                '  Ctrl+R  绘图范围 · Home  自适应 · Ctrl+Shift+P  色系\n'
+                '  Ctrl+Shift+L  工作区布局 · Ctrl+\\  向右拆分 · Ctrl+Shift+\\  向下拆分\n'
+                '  Alt+V  添加竖线 · Alt+H  添加横线 · Alt+T  添加说明文本\n'
+                '  Ctrl+E  导出图形 · Ctrl+Shift+E  导出工作区'
+            ),
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, 'right_split'):
+            return
+        w = event.size().width()
+        if not self._compact_layout and w < 1080:
+            self._set_compact_layout(True)
+        elif self._compact_layout and w > 1140:
+            self._set_compact_layout(False)
+
+    def _set_compact_layout(self, compact):
+        self._compact_layout = compact
+        right = self.right_split
+        if compact:
+            right.setMaximumWidth(16777215)
+            right.setOrientation(Qt.Horizontal)
+            self.outer_split.addWidget(right)
+            self.outer_split.setStretchFactor(0, 3)
+            self.outer_split.setStretchFactor(1, 1)
+            h = max(540, self.height())
+            self.outer_split.setSizes([int(h * 0.64), int(h * 0.36)])
+            w = max(720, self.width())
+            right.setSizes([w // 2, w // 2])
+            self.main_split.setSizes([236, max(360, w - 260)])
+        else:
+            right.setOrientation(Qt.Vertical)
+            right.setMaximumWidth(510)
+            self.main_split.addWidget(right)
+            self.main_split.setStretchFactor(1, 1)
+            w = max(1160, self.width())
+            self.main_split.setSizes([248, max(540, w - 610), 340])
+            right.setSizes([265, 520])
+
+    def refresh_theme_visuals(self, *_args):
+        tokens = theme_tokens()
+        labels_on = show_toolbar_labels()
+        if hasattr(self, 'toolbar_labels_action'):
+            self.toolbar_labels_action.blockSignals(True)
+            self.toolbar_labels_action.setChecked(labels_on)
+            self.toolbar_labels_action.blockSignals(False)
+        self.bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if labels_on else Qt.ToolButtonIconOnly)
+        for act in getattr(self, '_bar_group_actions', ()):
+            act.setVisible(labels_on and (act not in self.analysis_tools or bool(self.mode.value())))
+        self.sync_toolbar_tooltips()
+        if hasattr(self, '_search_action'):
+            self._search_action.setIcon(ui_icon('search', 14))
+        for btn, icon_name in getattr(self, 'mode_buttons', ()):
+            btn.setIcon(ui_icon(icon_name, 14))
+        for item, icon_name in getattr(self, '_themed_icons', ()):
+            item.setIcon(ui_icon(icon_name, 16))
+        folder_icon = ui_icon('folder', 16)
+        file_icon = ui_icon('file_chart', 16)
+        if self.cat:
+            for path, node in self.nodes.items():
+                node.setIcon(0, plot_plans_icon() if path == self.cat.recipes else folder_icon)
+            for node in self.items.values():
+                node.setIcon(0, file_icon)
+            for key, node in getattr(self, 'asset_items', {}).items():
+                category = self.cat.assets.get(key)
+                node.setIcon(0, ui_icon('file_image' if category == 'image' else 'file_text', 16))
+            for node in getattr(self, 'recipe_items', {}).values():
+                node.setIcon(0, ui_icon('recipe', 16))
+            if hasattr(self, 'bin_node') and self.bin_node is not None:
+                self.bin_node.setIcon(0, ui_icon('trash', 16))
+        if hasattr(self, 'browser') and hasattr(self.browser, 'plot'):
+            from .layers import frame_plot
+            self.browser.plot.setBackground(tokens['plot_bg'])
+            frame_plot(self.browser.plot)
+            if self.cat and not self.mode.value():
+                self.preview_current()
+        if hasattr(self, 'board'):
+            self.board.refresh_theme()
+            for frame in self.board.frames.values():
+                panel = getattr(frame, 'content', None)
+                if panel is not None and hasattr(panel, 'graph'):
+                    panel.graph.setBackground(tokens['plot_bg'])
+                    panel.draw()
 
     @editing('绘图模式')
     def options(self):
-        self.cfg.update(mode=self.layoutMode.currentText())
+        self.cfg.update(mode=self.layoutMode.currentData())
         self.draw()
 
     def sync(self):
         self.legend_panel.sync()
         self.layoutMode.blockSignals(True)
-        self.layoutMode.setCurrentText(self.cfg['mode'])
+        self.layoutMode.setCurrentIndex(max(0, self.layoutMode.findData(self.cfg['mode'])))
         self.layoutMode.blockSignals(False)
 
     def compared(self):
@@ -317,7 +509,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
 
     def output(self):
         if not self.compared(): return
-        path,fmt=QFileDialog.getSaveFileName(self,'导出为新文件','','PNG (*.png);;SVG (*.svg)')
+        path,fmt=QFileDialog.getSaveFileName(self,ui_text('导出为新文件'),'','PNG (*.png);;SVG (*.svg)')
         if path:
             try:
                 if not path.lower().endswith(('.png','.svg')): path+=('.svg' if 'SVG' in fmt else '.png')
@@ -329,7 +521,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if not self.cat or not self.finish_meta(): return
         rows=self.selected()
         if len(rows)!=1: return self.warn('请选择一条光谱')
-        folder=QFileDialog.getExistingDirectory(self,'导出光谱与伴随文件')
+        folder=QFileDialog.getExistingDirectory(self,ui_text('导出光谱与伴随文件'))
         if not folder: return
         dest=Path(folder).resolve()/rows[0]['name']
         try:
@@ -338,12 +530,12 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 raise ValueError('请选择普通数据文件夹')
             self.cat.duplicate(rows[0]['id'],dest,independent=internal)
             if internal: self.rescan(force=True)
-            self.statusBar().showMessage('已导出文件对 '+str(dest),5000)
+            self.statusBar().showMessage(ui_message('已导出文件对 '+str(dest)),5000)
         except Exception as exc: self.warn(exc)
 
     def check_storage(self):
         if not self.cat or self.rescan(force=True) is False: return
-        QMessageBox.information(self,'项目完整性',chr(10).join(map(str,self.cat.errors)) or '已重建索引，未发现关联异常')
+        QMessageBox.information(self,ui_text('项目完整性'),ui_message(chr(10).join(map(str,self.cat.errors)) or '已重建索引，未发现关联异常'))
 
     def resolve_storage(self):
         from . import storage as st
@@ -353,7 +545,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         keys=[k for group in cat.conflicts.values() for k in group if k in cat.files]
         keys.extend(k for k in cat.files if not st.side(cat.root/k).exists())
         if not keys: return self.check_storage()
-        key,ok=QInputDialog.getItem(self,'解决冲突','指定为独立副本或新导入（仅缺失伴随文件时）。取消可暂缓。',keys,0,False)
+        key,ok=QInputDialog.getItem(self,ui_text('解决冲突'),ui_text('指定为独立副本或新导入（仅缺失伴随文件时）。取消可暂缓。'),keys,0,False)
         if not ok: return
         path=st.side(cat.root/key)
         try:
@@ -368,10 +560,10 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
     def migration_report(self):
         if not self.cat: return
         path=self.cat.control/'migration_report.json'
-        QMessageBox.information(self,'迁移报告',path.read_text(encoding='utf8') if path.is_file() else '无迁移记录')
+        QMessageBox.information(self,ui_text('迁移报告'),ui_message(path.read_text(encoding='utf8') if path.is_file() else '无迁移记录'))
 
     def choose_folder(self):
-        path=QFileDialog.getExistingDirectory(self,'选择项目根目录')
+        path=QFileDialog.getExistingDirectory(self,ui_text('选择项目根目录'))
         if not path: return
         root=Path(path)
         if root.name=='.labcraft': root=root.parent
@@ -380,7 +572,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         return self.open(root)
 
     def choose(self):
-        path=QFileDialog.getOpenFileName(self,'打开项目','','Labcraft (*.labcraft project.json)')[0]
+        path=QFileDialog.getOpenFileName(self,ui_text('打开项目'),'','Labcraft (*.labcraft project.json)')[0]
         if path: return self.open_entry(Path(path))
 
     def open_entry(self,path):
@@ -393,7 +585,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         return self.warn('未找到对应项目，请选择项目根目录中的入口文件。')
 
     def new_project(self):
-        root=QFileDialog.getExistingDirectory(self,'选择新建或已有的实验目录')
+        root=QFileDialog.getExistingDirectory(self,ui_text('选择新建或已有的实验目录'))
         if root: self.enter(Path(root))
 
     def enter(self,root):
@@ -404,21 +596,21 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
 
     def details(self,root,info,created=None):
         dlg=QDialog(self)
-        dlg.setWindowTitle('项目属性' if created else '新建项目')
+        dlg.setWindowTitle(ui_text('项目属性' if created else '新建项目'))
         dlg.resize(510,470)
         form=QFormLayout(dlg)
         path=QLabel(str(root))
         path.setWordWrap(True)
         path.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        form.addRow('项目文件夹',path)
-        if created: form.addRow('创建时间',QLabel(created))
+        form.addRow(ui_text('项目文件夹'),path)
+        if created: form.addRow(ui_text('创建时间'),QLabel(created))
         fields={}
         for key,label in [('name','项目名称'),('owner','负责人'),('system','研究体系'),
                           ('instrument','仪器 / 平台'),('description','项目说明')]:
             field=QPlainTextEdit() if key=='description' else QLineEdit()
             if key=='description': field.setPlainText(info.get(key,''))
             else: field.setText(info.get(key,''))
-            form.addRow(label,field)
+            form.addRow(ui_text(label),field)
             fields[key]=field
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
         buttons.accepted.connect(dlg.accept)
@@ -442,14 +634,44 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             self.remember('项目属性',inverse=lambda:(self.cat.edit(previous),self.title()))
             self.title()
 
+    def retranslate_ui(self, language):
+        if hasattr(self, 'theme_switcher'):
+            self.theme_switcher.refresh()
+        self.sync_toolbar_tooltips()
+        if self.cat:
+            self.title()
+            if getattr(self, 'bin_node', None):
+                self.bin_node.setText(0, ui_text('项目回收站  ({})').format(len(self.recycled)))
+            plans = self.nodes.get(self.cat.recipes)
+            if plans:
+                plans.setText(0, ui_text('绘图方案'))
+        self.browser.translate_more()
+        self.history_label()
+        index = self.stack.currentRow()
+        if 0 <= index < len(self.layers) and 'fit' in self.layers[index]:
+            layer = self.layers[index]
+            self.y.setItemText(layer['y'], ui_text(layer['output']))
+        if not self.meta_rows and not self.info.property("userText"):
+            self.info.setText(ui_text('请选择光谱'))
+        for frame in self.board.frames.values():
+            panel = frame.content
+            if hasattr(panel, 'graph'):
+                for i, guide in enumerate(panel.guides.items):
+                    row = panel.guides.list.item(i)
+                    if row:
+                        row.setText(panel.guides.caption(guide))
+                for item in panel.graph.scene().items():
+                    if getattr(item, 'empty_caption', None):
+                        item.setText(ui_text(item.empty_caption))
+
     def title(self):
         name=self.cat.info['name']
         self.mode_panel.setToolTip(str(self.cat.root))
-        active=self.current_recipe.stem if self.current_recipe else '未命名绘图'
+        active=self.current_recipe.stem if self.current_recipe else ui_text('未命名绘图')
         self.setWindowTitle(f'{name}  ·  {active}  —  Labcraft Studio')
 
     def warn(self,msg):
-        QMessageBox.warning(self,'Labcraft',str(msg))
+        QMessageBox.warning(self,'Labcraft',ui_message(str(msg)))
 
     def open(self,root,create=None):
         if not self.board.flush() or not self.finish_meta() or not self.confirm_workspace_change(): return False
@@ -499,7 +721,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         try:
             cat.ensure_entry()
         except (OSError,ValueError) as exc:
-            self.statusBar().showMessage(f'未能生成项目入口，可用 Ctrl+Shift+O 打开项目文件夹。{exc}',12000)
+            self.statusBar().showMessage(ui_message(f'未能生成项目入口，可用 Ctrl+Shift+O 打开项目文件夹。{exc}'),12000)
         return True
 
     def folder_for(self,item):
@@ -511,7 +733,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if not self.finish_meta(): return
         if not self.cat: return self.warn('请先打开项目')
         parent=parent or self.folder_for(self.tree.currentItem())
-        name,ok=QInputDialog.getText(self,'新建文件夹',f'在 {parent.name} 下创建')
+        name,ok=QInputDialog.getText(self,ui_text('新建文件夹'),ui_message(f'在 {parent.name} 下创建'))
         if not ok: return
         try: path=self.cat.mkdir(parent,name)
         except Exception as exc: return self.warn(exc)
@@ -554,7 +776,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             else:
                 self.tree.setCurrentItem(item)
             self.tree.scrollToItem(item)
-        self.statusBar().showMessage(f'已移动 {len(plans)} 项至 {folder.name}',5000)
+        self.statusBar().showMessage(ui_message(f'已移动 {len(plans)} 项至 {folder.name}'),5000)
 
     def rescan(self,changes=None,force=False):
         if not self.finish_meta(): return False
@@ -599,11 +821,11 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.tree.clear()
         self.items={}
         self.nodes={}
-        style=self.style()
-        folder_icon=style.standardIcon(QStyle.SP_DirIcon)
-        file_icon=style.standardIcon(QStyle.SP_FileIcon)
+        folder_icon=ui_icon('folder', 16)
+        file_icon=ui_icon('file_chart', 16)
         for path in self.cat.dirs:
             node=QTreeWidgetItem(self.nodes.get(path.parent,self.tree),[path.name or str(path)])
+            if path==self.cat.recipes: node.setText(0,ui_text('绘图方案'))
             if path in (self.cat.root,self.cat.recipes):
                 node.setFlags(node.flags() & ~Qt.ItemIsDragEnabled)
             node.setIcon(0,plot_plans_icon() if path==self.cat.recipes else folder_icon)
@@ -634,7 +856,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if wanted-watched: self.watcher.addPaths(list(wanted-watched))
         self.restore(selected)
         self.refresh()
-        if self.cat.errors: self.statusBar().showMessage(str(self.cat.errors[0]))
+        if self.cat.errors: self.statusBar().showMessage(ui_message(str(self.cat.errors[0])))
 
     def restore(self,keys,reveal=False):
         self.tree.blockSignals(True)
@@ -676,38 +898,38 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 if not menu.isEmpty(): menu.exec(self.tree.viewport().mapToGlobal(pos))
                 return
             if item.data(0,Qt.UserRole+1):
-                menu.addAction('打开绘图方案',lambda:self.activate_node(item))
+                menu.addAction(ui_text('打开绘图方案'),lambda:self.activate_node(item))
                 scheme=Path(item.toolTip(0))
-                targets=menu.addMenu('移动到文件夹')
+                targets=menu.addMenu(ui_text('移动到文件夹'))
                 for folder in self.recipe_folders():
                     if folder!=scheme.parent:
                         targets.addAction(folder.relative_to(self.cat.root).as_posix(),
                                           lambda checked=False,dest=folder:self.move_files([scheme],dest))
                 targets.setEnabled(not targets.isEmpty())
-                menu.addAction('重命名绘图方案  F2',lambda:self.rename_scheme(item))
-                menu.addAction('移至项目回收站  Delete',lambda:self.delete_items(recipe=scheme))
-                menu.addAction('在资源管理器中打开',self.reveal)
+                menu.addAction(ui_text('重命名绘图方案  F2'),lambda:self.rename_scheme(item))
+                menu.addAction(ui_text('移至项目回收站  Delete'),lambda:self.delete_items(recipe=scheme))
+                menu.addAction(ui_text('在资源管理器中打开'),self.reveal)
                 menu.exec(self.tree.viewport().mapToGlobal(pos))
                 return
             self.asset_menu(menu,item)
-            menu.addAction('新建文件夹',lambda:self.new_folder(parent=self.folder_for(item)))
-            menu.addAction('在资源管理器中打开',self.reveal)
-            menu.addAction('复制完整路径',lambda:QApplication.clipboard().setText(item.toolTip(0)))
-            menu.addAction('重命名  F2',self.rename_item)
-            menu.addAction('移至项目回收站',self.delete_items)
-            if not item.data(0,Qt.UserRole): menu.addAction('展开子目录',lambda:self.tree.expandRecursively(self.tree.indexFromItem(item)))
+            menu.addAction(ui_text('新建文件夹'),lambda:self.new_folder(parent=self.folder_for(item)))
+            menu.addAction(ui_text('在资源管理器中打开'),self.reveal)
+            menu.addAction(ui_text('复制完整路径'),lambda:QApplication.clipboard().setText(item.toolTip(0)))
+            menu.addAction(ui_text('重命名  F2'),self.rename_item)
+            menu.addAction(ui_text('移至项目回收站'),self.delete_items)
+            if not item.data(0,Qt.UserRole): menu.addAction(ui_text('展开子目录'),lambda:self.tree.expandRecursively(self.tree.indexFromItem(item)))
             menu.exec(self.tree.viewport().mapToGlobal(pos))
         finally:
             menu.deleteLater()
 
     def import_files(self):
         if not self.cat: return self.warn('请先打开或新建项目')
-        names=QFileDialog.getOpenFileNames(self,'导入光谱','','光谱 (*.dat *.asc *.txt *.tsv *.csv)')[0]
+        names=QFileDialog.getOpenFileNames(self,ui_text('导入光谱'),'',ui_message('光谱 (*.dat *.asc *.txt *.tsv *.csv)'))[0]
         if names: self.import_data(list(map(Path,names)))
 
     def import_dir(self):
         if not self.cat: return self.warn('请先打开或新建项目')
-        folder=QFileDialog.getExistingDirectory(self,'选择外部数据目录')
+        folder=QFileDialog.getExistingDirectory(self,ui_text('选择外部数据目录'))
         if folder: self.import_data([Path(folder)])
 
     def import_data(self,paths):
@@ -721,7 +943,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             jobs.append((p,d))
         if not jobs: return self.warn('没有支持的光谱文件')
         dlg=QDialog(self)
-        dlg.setWindowTitle('导入为 CSV')
+        dlg.setWindowTitle(ui_text('导入为 CSV'))
         form=QFormLayout(dlg)
         dest=QComboBox()
         dest.setMinimumWidth(320)
@@ -730,12 +952,12 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if folder.is_file(): folder=folder.parent
         for path in self.nodes:
             if path.is_relative_to(self.cat.recipes): continue
-            dest.addItem(str(path.relative_to(self.cat.root)) if path!=self.cat.root else '项目根目录',str(path))
+            dest.addItem(str(path.relative_to(self.cat.root)) if path!=self.cat.root else ui_text('项目根目录'),str(path))
         dest.setCurrentIndex(max(0,dest.findData(str(folder))))
-        form.addRow(f'目标目录（{len(jobs)} 个文件）',dest)
-        header=QCheckBox('写入列名（默认仅数值，便于拖入 Igor）')
+        form.addRow(ui_message(f'目标目录（{len(jobs)} 个文件）'),dest)
+        header=QCheckBox(ui_text('写入列名（默认仅数值，便于拖入 Igor）'))
         form.addRow(header)
-        form.addRow(QLabel('保留源文件及子目录结构，同名文件自动添加 _2、_3。'))
+        form.addRow(QLabel(ui_text('保留源文件及子目录结构，同名文件自动添加 _2、_3。')))
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         buttons.accepted.connect(dlg.accept)
         buttons.rejected.connect(dlg.reject)
@@ -748,7 +970,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             dlg.deleteLater()
         saved=[]
         errors=[]
-        progress=QProgressDialog('正在转换光谱','停止',0,len(jobs),self)
+        progress=QProgressDialog(ui_text('正在转换光谱'),ui_text('停止'),0,len(jobs),self)
         progress.setWindowModality(Qt.WindowModal)
         self.timer.stop()
         self.watcher.blockSignals(True)
@@ -786,10 +1008,10 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 self.tree.scrollToItem(self.items[saved[0]])
                 self.inspect()
         result=f'已导入 {len(saved)} / {len(jobs)} 个 CSV'
-        self.statusBar().showMessage(result)
+        self.statusBar().showMessage(ui_message(result))
         if errors:
-            msg=QMessageBox(QMessageBox.Warning,'导入结果',result+'，失败 '+str(len(errors))+' 个',parent=self)
-            msg.setDetailedText(chr(10).join(errors))
+            msg=QMessageBox(QMessageBox.Warning,ui_message('导入结果'),ui_message(result+'，失败 '+str(len(errors))+' 个'),parent=self)
+            msg.setDetailedText(ui_message(chr(10).join(errors)))
             try:
                 msg.exec()
             finally:
@@ -820,7 +1042,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             assets=[p for p in paths if p.suffix.lower() in FORMATS and p.is_file()]
             if assets:
                 folder=self.folder_for(self.tree.currentItem())
-                if QMessageBox.question(self,'导入素材',f'复制 {len(assets)} 个素材至 {folder}？')==QMessageBox.Yes:
+                if QMessageBox.question(self,ui_text('导入素材'),ui_message(f'复制 {len(assets)} 个素材至 {folder}？'))==QMessageBox.Yes:
                     self.add_assets(folder,paths=assets)
             rest=[p for p in paths if p not in assets]
             if rest: self.import_data(rest)
@@ -840,7 +1062,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if not item or item.data(0,BIN): return
         if item.data(0,Qt.UserRole+1): return self.rename_scheme(item)
         p=Path(item.toolTip(0))
-        name,ok=QInputDialog.getText(self,'重命名','新名称',text=p.name)
+        name,ok=QInputDialog.getText(self,ui_text('重命名'),ui_text('新名称'),text=p.name)
         if not ok: return
         try: self.rescan(self.cat.manage([p],name=name))
         except Exception as exc: self.warn(exc)
@@ -850,7 +1072,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         paths=[recipe] if recipe else [Path(i.toolTip(0)) for i in self.tree.selectedItems() if not i.data(0,BIN)]
         if not paths: return
         names=chr(10).join(str(p.relative_to(self.cat.root)) for p in paths[:8])
-        if QMessageBox.question(self,'移至项目回收站',f'移入项目回收站（共 {len(paths)} 项，含子目录）？超过 {self.bin_limit} 个文件会永久清理最早移入的文件。'+chr(10)+names,
+        if QMessageBox.question(self,ui_text('移至项目回收站'),ui_message(f'移入项目回收站（共 {len(paths)} 项，含子目录）？超过 {self.bin_limit} 个文件会永久清理最早移入的文件。'+chr(10)+names),
             QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
         try:
             changes=self.cat.manage(paths)
@@ -903,7 +1125,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             if terms and path in visible: node.setExpanded(True)
         self.tree.blockSignals(False)
         if before!=len(self.tree.selectedItems()): self.inspect()
-        self.count.setText(f'光谱  {count}')
+        self.count.setText(ui_text('光谱') + f'  {count}')
 
     def closeEvent(self,event):
         focused=self.focusWidget()
@@ -921,6 +1143,14 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
 
 def run():
     app=QApplication(sys.argv)
+    configure_language(app)
+    apply_theme(app)
     window=Window()
+    add_language_menu(window, app)
     window.show()
+    if len(sys.argv) > 1:
+        candidate = Path(sys.argv[1])
+        target = candidate.parent if candidate.is_file() else candidate if candidate.is_dir() else None
+        if target is not None:
+            window.open(target)
     return app.exec()

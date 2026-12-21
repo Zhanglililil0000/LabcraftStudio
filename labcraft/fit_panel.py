@@ -1,4 +1,5 @@
 """Spectrum-bound records and ordinary, recipe-compatible derived layers."""
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 import sqlite3
 
@@ -28,7 +29,7 @@ def model_picker():
 
 def library(parent):
     dialog = QDialog(parent)
-    dialog.setWindowTitle("拟合函数库 · 内置模型")
+    dialog.setWindowTitle(ui_text("拟合函数库 · 内置模型"))
     dialog.resize(660, 500)
     layout = QVBoxLayout(dialog)
     picker=model_picker()
@@ -42,7 +43,7 @@ def library(parent):
     source.setReadOnly(True)
     def show_model():
         key=picker.currentData()
-        description.setText(models.DESCRIPTIONS[key])
+        description.setText(ui_text(models.DESCRIPTIONS[key]))
         path.setText(str(models.SOURCES[key]))
         try:
             source.setPlainText(models.SOURCES[key].read_text(encoding="utf8"))
@@ -51,7 +52,7 @@ def library(parent):
     picker.currentIndexChanged.connect(show_model)
     show_model()
     layout.addWidget(source)
-    button = QPushButton("打开 IPF 所在目录")
+    button = QPushButton(ui_text("打开 IPF 所在目录"))
     button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(models.SOURCE.parent))))
     layout.addWidget(button)
     try:
@@ -62,7 +63,7 @@ def library(parent):
 
 def table(editable=False):
     widget = QTableWidget(0, 3)
-    widget.setHorizontalHeaderLabels(["参数", "数值", "误差"])
+    widget.setHorizontalHeaderLabels([ui_text("参数"), ui_text("数值"), ui_text("误差")])
     widget.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     widget.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
     widget.verticalHeader().hide()
@@ -74,16 +75,19 @@ def table(editable=False):
 
 
 def populate(widget, names, record=None):
-    widget.horizontalHeaderItem(2).setText("误差 (1σ)" if record and record.get("error_kind") else "误差")
+    widget.horizontalHeaderItem(2).setText(ui_text("误差 (1σ)" if record and record.get("error_kind") else "误差"))
+    widget.setProperty("translatedRows",True)
     widget.setRowCount(len(names))
     for i, name in enumerate(names):
         fixed = record and record.get("held") and record["held"][i]
-        item = QTableWidgetItem(f"K{i}  {name}" + (" · 固定" if fixed else ""))
+        item = QTableWidgetItem(f"K{i}  {ui_message(name)}" + (ui_text(" · 固定") if fixed else ""))
+        item.source_label = f"K{i}  {name}" + (" · 固定" if fixed else "")
         item.setFlags(item.flags() & ~Qt.ItemIsEditable)
         widget.setItem(i, 0, item)
         if record and record.get("shared") and record["shared"][i]:
-            item.setText(item.text()+" · 共享")
-            item.setToolTip("共享来源 "+record["shared"][i])
+            item.source_label += " · 共享"
+            item.setText(item.text()+ui_text(" · 共享"))
+            item.setToolTip(ui_text("共享来源 ")+record["shared"][i])
         for col, field in enumerate(("values", "errors"), 1):
             if record or not widget.item(i, col):
                 value = record[field][i] if record else None
@@ -95,7 +99,7 @@ class ParameterDialog(QDialog):
         super().__init__(parent)
         self.data = data
         self.imported = None
-        self.setWindowTitle("新建拟合记录")
+        self.setWindowTitle(ui_text("新建拟合记录"))
         self.resize(510, 450)
         layout = QVBoxLayout(self)
         self.name = QLineEdit("Lorentzian")
@@ -104,7 +108,7 @@ class ParameterDialog(QDialog):
         self.model=self.function.currentData()
         self.drafts={}
         functions=QHBoxLayout()
-        functions.addWidget(QLabel("拟合函数"))
+        functions.addWidget(QLabel(ui_text("拟合函数")))
         functions.addWidget(self.function,1)
         layout.addLayout(functions)
         row = QHBoxLayout()
@@ -113,28 +117,29 @@ class ParameterDialog(QDialog):
         for col, box in enumerate((self.x, self.y)):
             field = "xy"[col]
             row.addWidget(QLabel(field.upper()))
+            box.setProperty("userItems",True)
             box.addItems(labels)
             box.setCurrentIndex(col)
             row.addWidget(box, 1)
         self.count = QSpinBox()
         self.count.setRange(1, 999)
-        row.addWidget(QLabel("峰数"))
+        row.addWidget(QLabel(ui_text("峰数")))
         row.addWidget(self.count)
         self.help=QLabel()
         layout.addWidget(self.help)
         self.grid = table(True)
         if importing:
-            self.setWindowTitle("粘贴 Igor 普通 / 全局拟合")
+            self.setWindowTitle(ui_text("粘贴 Igor 普通 / 全局拟合"))
             self.resize(560, 595)
             self.raw = QPlainTextEdit()
-            self.raw.setPlaceholderText("粘贴 Coefficient values 表格或 Global fit results 全文")
+            self.raw.setPlaceholderText(ui_text("粘贴 Coefficient values 表格或 Global fit results 全文"))
             self.raw.setMaximumHeight(150)
             layout.addWidget(self.raw)
             self.feedback = QLabel()
             self.feedback.setWordWrap(True)
             layout.addWidget(self.feedback)
             self.mapping = QTableWidget(0, 4)
-            self.mapping.setHorizontalHeaderLabels(["数据集", "项目光谱", "X", "Y"])
+            self.mapping.setHorizontalHeaderLabels([ui_text("数据集"), ui_text("项目光谱"), "X", "Y"])
             self.mapping.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
             self.mapping.setMaximumHeight(145)
             self.mapping.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -178,8 +183,8 @@ class ParameterDialog(QDialog):
         if self.name.text()==models.TITLES.get(self.model,"Lorentzian"):
             self.name.setText(models.TITLES.get(self.function.currentData(),"Lorentzian"))
         self.model=self.function.currentData()
-        self.help.setText("每峰依次为振幅、中心、半高半宽"+
-                          ("、相位（°）" if self.model==models.CHARGED else "、高斯标准差 σ" if self.model in models.TITLES else "")+"。误差可留空。")
+        self.help.setText(ui_text("每峰依次为振幅、中心、半高半宽")+
+                          ui_text("、相位（°）" if self.model==models.CHARGED else "、高斯标准差 σ" if self.model in models.TITLES else "")+ui_text("。误差可留空。"))
         if hasattr(self,"raw"):
             self.preview()
             return
@@ -207,13 +212,13 @@ class ParameterDialog(QDialog):
                 return
             parsed = ordinary_fit(raw,self.model)
         except ValueError as exc:
-            self.feedback.setText(str(exc))
+            self.feedback.setText(ui_message(str(exc)))
             return
         count = models.peak_count(parsed["values"],self.model)
         self.count.setMaximum(max(999, count))
         self.count.setValue(count)
         populate(self.grid, models.parameters(count,self.model), parsed)
-        self.feedback.setText(f"已识别 {count} 个峰 · 请核对 X、Y 列及参数。零误差不代表固定。")
+        self.feedback.setText(ui_message(f"已识别 {count} 个峰 · 请核对 X、Y 列及参数。零误差不代表固定。"))
         self.imported = parsed
         self.save_button.setEnabled(True)
 
@@ -232,7 +237,9 @@ class ParameterDialog(QDialog):
             file, x, y = QComboBox(), QComboBox(), QComboBox()
             for j, box in enumerate((file,x,y),1):
                 self.mapping.setCellWidget(i,j,box)
-            file.addItem("请选择光谱")
+            file.addItem(ui_text("请选择光谱"))
+            file.setProperty("userItems",True)
+            file.setProperty("firstCaption","请选择光谱")
             file.addItems(keys)
             file.currentIndexChanged.connect(lambda _, row=i: self.columns(row))
             token = ds["wave"].split(":")[-1].lower()
@@ -259,10 +266,11 @@ class ParameterDialog(QDialog):
         try:
             labels, _ = read(cat.path(cat.files[file.currentText()]))
         except (OSError, ValueError, KeyError) as exc:
-            self.feedback.setText(str(exc))
+            self.feedback.setText(ui_message(str(exc)))
             return
         ds = self.run["datasets"][i]
         for default,(box,wave) in enumerate(((x,ds["xwave"]),(y,ds["wave"]))):
+            box.setProperty("userItems",True)
             box.addItems(labels)
             token = wave.split(":")[-1].lower()
             box.setCurrentIndex(next((j for j,v in enumerate(labels) if v.lower()==token),default))
@@ -277,7 +285,7 @@ class ParameterDialog(QDialog):
         self.count.setValue(count)
         populate(self.grid, models.parameters(count,self.model), record)
         links = "，".join(f"K{j} → {ref}" for j,ref in enumerate(record["shared"]) if ref)
-        self.feedback.setText(summary(self.run)+"\n"+ds["wave"]+" · "+(links or "独立参数")+"\n请逐行核对光谱与列，点击数据集查看参数。")
+        self.feedback.setText(ui_message(summary(self.run)+"\n"+ds["wave"]+" · "+(links or "独立参数")+"\n请逐行核对光谱与列，点击数据集查看参数。"))
 
     def bindings(self):
         panel = self.parent()
@@ -303,7 +311,7 @@ class ParameterDialog(QDialog):
                     raise ValueError("请填写名称")
                 self.bound = self.bindings()
             except (ValueError, KeyError, OSError, IndexError) as exc:
-                QMessageBox.warning(self,"请检查关联",str(exc))
+                QMessageBox.warning(self,ui_text("请检查关联"),ui_message(str(exc)))
                 return
             return super().accept()
         if hasattr(self, "raw") and not self.imported:
@@ -334,7 +342,7 @@ class ParameterDialog(QDialog):
             if self.imported:
                 self.record.update(self.imported)
         except ValueError as exc:
-            QMessageBox.warning(self, "请检查参数", str(exc))
+            QMessageBox.warning(self, ui_text("请检查参数"), ui_message(str(exc)))
             return
         super().accept()
 
@@ -345,7 +353,7 @@ class FitPanel(QWidget):
         self.host = host
         layout = QVBoxLayout(self)
         layout.setContentsMargins(5, 4, 5, 4)
-        self.title = QLabel("请选择一份光谱")
+        self.title = QLabel(ui_text("请选择一份光谱"))
         self.title.setTextFormat(Qt.PlainText)
         self.title.setMinimumWidth(1)
         layout.addWidget(self.title)
@@ -354,22 +362,26 @@ class FitPanel(QWidget):
         self.records = QComboBox()
         self.records.setMinimumWidth(50)
         self.records.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.records.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.records.currentIndexChanged.connect(self.display)
         row.addWidget(self.records, 1)
-        self.create = QPushButton("新建")
+        self.create = QPushButton(ui_text("新建"))
         self.create.clicked.connect(lambda: self.edit())
         self.create.setEnabled(False)
-        self.paste = QPushButton("粘贴 Igor")
+        self.paste = QPushButton(ui_text("粘贴 Igor"))
+        self.paste.setObjectName("primary")
         self.paste.setEnabled(False)
         self.paste.clicked.connect(lambda: self.edit(importing=True))
         for button in (self.create, self.paste):
             row.addWidget(button)
         self.more = QToolButton()
+        self.more.setProperty("role", "menuIcon")
         self.more.setText("⋯")
-        self.more.setToolTip("重命名或删除拟合结果")
+        self.more.setAttribute(Qt.WA_AlwaysShowToolTips, True)
+        self.more.setToolTip(ui_text("重命名或删除拟合结果"))
         menu = QMenu(self.more)
-        menu.addAction("重命名…",lambda:self.manage(False))
-        menu.addAction("删除拟合结果…",lambda:self.manage(True))
+        menu.addAction(ui_text("重命名…"),lambda:self.manage(False))
+        menu.addAction(ui_text("删除拟合结果…"),lambda:self.manage(True))
         self.more.setMenu(menu)
         self.more.setPopupMode(QToolButton.InstantPopup)
         row.addWidget(self.more)
@@ -379,15 +391,18 @@ class FitPanel(QWidget):
         row = QHBoxLayout()
         layout.addLayout(row)
         self.output = QComboBox()
-        self.output.addItems(models.OUTPUTS)
+        for output in models.OUTPUTS:
+            self.output.addItem(ui_text(output), output)
         row.addWidget(self.output, 1)
         self.component = QComboBox()
-        self.component.setToolTip("单峰仅含该共振项，强度为 |χ峰|²，不含背景和其他峰的干涉。")
+        self.component.setToolTip(ui_text("单峰仅含该共振项，强度为 |χ峰|²，不含背景和其他峰的干涉。"))
         row.addWidget(self.component, 1)
-        self.add = QPushButton("添加到图层")
+        self.add = QPushButton(ui_text("添加到图层"))
+        self.add.setObjectName("primary")
         self.add.clicked.connect(self.add_layer)
         row.addWidget(self.add)
-        self.export = QPushButton("导出…")
+        self.export = QPushButton(ui_text("导出…"))
+        self.export.setProperty("fixedCaption","导出…")
         self.export.clicked.connect(self.export_data)
         row.addWidget(self.export)
         self.key = None
@@ -397,46 +412,64 @@ class FitPanel(QWidget):
         self.key = rows[0]["id"] if len(rows) == 1 else None
         self.create.setEnabled(bool(self.key))
         self.paste.setEnabled(bool(self.key))
-        self.records.clear()
-        self.title.setText(Path(self.key).name if self.key else "请选择一份光谱")
-        if self.key:
-            for record in self.host.cat.fit_records(self.key):
-                self.records.addItem(record["name"], record)
+        self.records.blockSignals(True)
+        try:
+            self.records.setPlaceholderText("")
+            self.records.clear()
+            self.title.setText(Path(self.key).name if self.key else ui_text("请选择一份光谱"))
+            if self.key:
+                for record in self.host.cat.fit_records(self.key):
+                    self.records.setProperty("userItems",True)
+                    self.records.addItem(record["name"], record)
+            if self.records.count() > 0:
+                self.records.setCurrentIndex(0)
+        finally:
+            self.records.blockSignals(False)
         self.display()
 
     def display(self):
         record = self.records.currentData()
-        self.grid.setToolTip("双击参数查看 Igor 原文" if record and record.get("raw") else "")
+        has_records = self.records.count() > 0
+        self.records.setEnabled(has_records)
+        self.records.setPlaceholderText("" if has_records else (ui_text("暂无拟合记录") if self.key else ui_text("请先选择光谱")))
+        self.records.setToolTip(
+            ui_text("选择已保存的拟合记录") if has_records
+            else ui_text("当前光谱暂无拟合记录，可点击新建或粘贴 Igor") if self.key
+            else ui_text("请先选择一份光谱")
+        )
+        self.grid.setToolTip(ui_text("双击参数查看 Igor 原文") if record and record.get("raw") else "")
         self.more.setEnabled(bool(record))
         self.title.setToolTip("")
+        self.output.setEnabled(bool(record))
+        self.component.setEnabled(bool(record))
         self.add.setEnabled(bool(record))
         self.export.setEnabled(bool(record))
         self.component.clear()
-        self.component.addItem("总谱",None)
+        self.component.addItem(ui_text("总谱"),None)
         if record:
-            self.component.addItem("非共振",0)
+            self.component.addItem(ui_text("非共振"),0)
             model=record["model"]
             function=model.split("@")[0]
             try:
                 count=models.peak_count(record["values"],model)
             except ValueError as exc:
-                self.title.setText(str(exc))
+                self.title.setText(ui_message(str(exc)))
                 self.grid.setRowCount(0)
                 self.component.clear()
                 self.add.setEnabled(False)
                 self.export.setEnabled(False)
                 return
             for i in range(1,1+count):
-                self.component.addItem(f"峰 {i}",i)
+                self.component.addItem(ui_text("峰 {}").format(i),i)
                 self.component.setItemData(i+1,f"{record['values'][3+(i-1)*models.stride(model)]} cm⁻¹",Qt.ToolTipRole)
         self.grid.setRowCount(0)
         if not record:
-            self.title.setText(Path(self.key).name if self.key else "请选择一份光谱")
+            self.title.setText(Path(self.key).name if self.key else ui_text("请选择一份光谱"))
         if record:
             self.title.setText(f"{function}  ·  X{record['x']+1} / Y{record['y']+1}  ·  {Path(self.key).name}")
             populate(self.grid, models.parameters(count,model), record)
             if "run" in record:
-                self.title.setText(f"全局 · {function} · {record['waves'][record['dataset']]} · X{record['x']+1} / Y{record['y']+1}")
+                self.title.setText(ui_message(f"全局 · {function} · {record['waves'][record['dataset']]} · X{record['x']+1} / Y{record['y']+1}"))
                 self.title.setToolTip(record["summary"]+"\n"+"、".join(record["waves"]))
 
     def manage(self, delete):
@@ -444,15 +477,15 @@ class FitPanel(QWidget):
         if not record:
             return
         name = record.get("group",record["name"])
-        scope = "整组全局拟合（"+"、".join(record["waves"])+"）" if "run" in record else "当前拟合记录"
+        scope = ui_text("整组全局拟合（{}）").format(", ".join(record["waves"])) if "run" in record else ui_text("当前拟合记录")
         if delete:
-            if QMessageBox.question(self,"删除拟合结果",
-                    f"确认删除{scope}「{name}」？此操作无法撤销。原始光谱及已添加的图层快照保持不变。",
+            if QMessageBox.question(self,ui_text("删除拟合结果"),
+                    ui_message(f"确认删除{scope}「{name}」？此操作无法撤销。原始光谱及已添加的图层快照保持不变。"),
                     QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
                 return
             name = None
         else:
-            name, ok = QInputDialog.getText(self,"重命名",scope+"的新名称",text=name)
+            name, ok = QInputDialog.getText(self,ui_text("重命名"),ui_text("{}的新名称").format(scope),text=name)
             if not ok or not name.strip():
                 return
             name = name.strip()
@@ -471,7 +504,7 @@ class FitPanel(QWidget):
         record = self.records.currentData()
         if record and record.get("raw"):
             dialog = QDialog(self)
-            dialog.setWindowTitle("Igor 原文 · " + record["name"])
+            dialog.setWindowTitle(ui_message("Igor 原文 · " + record["name"]))
             dialog.resize(500, 300)
             text = QPlainTextEdit()
             text.setReadOnly(True)
@@ -544,12 +577,12 @@ class FitPanel(QWidget):
             models.check(self.source()[1], record)
         except (ValueError, OSError, KeyError) as exc:
             return w.warn(exc)
-        output = self.output.currentText()
+        output = self.output.currentData()
         layer = w.new_layer(self.key, len(w.layers))
         layer.update(fit=record, output=output, x=record["x"], y=record["y"],
                      name=f"{Path(self.key).stem} · {record['name']} · {output}")
         if self.component.currentData() is not None:
-            layer.update(component=self.component.currentData(),name=layer["name"]+" · "+self.component.currentText())
+            layer.update(component=self.component.currentData(),name=layer["name"]+" · "+("非共振" if self.component.currentData()==0 else f"峰 {self.component.currentData()}"))
         w.layers.append(layer)
         w.mode.setValue(1)
         w.tabs.setCurrentIndex(0)

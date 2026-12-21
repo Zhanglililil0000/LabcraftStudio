@@ -1,4 +1,5 @@
 """Bounded raster decoding and static vector views."""
+from .ui_language import ui_text
 import re
 from xml.etree import ElementTree
 from PySide6.QtCore import QByteArray,Qt,QRectF
@@ -117,9 +118,9 @@ class ImagePanel(QGraphicsView):
 
     def contextMenuEvent(self,event):
         m=QMenu(self)
-        m.addAction('适应窗口',lambda:self.reset_view())
-        m.addAction('原始尺寸',lambda:self.reset_view('original'))
-        m.addAction('透明 / 白色背景',self.toggle)
+        m.addAction(ui_text('适应窗口'),lambda:self.reset_view())
+        m.addAction(ui_text('原始尺寸'),lambda:self.reset_view('original'))
+        m.addAction(ui_text('透明 / 白色背景'),self.toggle)
         m.exec(event.globalPos())
         m.deleteLater()
 

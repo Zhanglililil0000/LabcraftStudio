@@ -1,4 +1,5 @@
 """Baseline SNR of a single original spectrum. No display transforms or fit data."""
+from .ui_language import ui_message, ui_text
 from pathlib import Path
 import sqlite3
 
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 from .fit_models import fingerprint
 from .spectra import read
+from .theme import theme_tokens
 
 BASELINES = ("常数基线", "线性基线", "零基线")
 
@@ -82,7 +84,7 @@ def summary(r):
 class SNRDialog(QDialog):
     def __init__(self, panel, key, labels, data, xcol, ycol, saved):
         super().__init__(panel)
-        self.setWindowTitle(f"基线法 · {Path(key).name} · {labels[ycol]}")
+        self.setWindowTitle(ui_message(f"基线法 · {Path(key).name} · {labels[ycol]}"))
         self.resize(850, 645)
         self.x, self.y = data[:,xcol], data[:,ycol]
         self.columns = dict(x=xcol,y=ycol,digest=fingerprint(data,xcol,ycol))
@@ -104,21 +106,28 @@ class SNRDialog(QDialog):
         row.addWidget(self.direction)
         row.addStretch()
         self.score = QLabel()
-        self.score.setStyleSheet("color:#076980;font-size:16pt;font-weight:600")
+        self.score.setProperty("role", "score")
         row.addWidget(self.score)
         layout.addLayout(row)
-        self.plot = pg.PlotWidget(background="w",enableMenu=False)
+        tokens = theme_tokens()
+        self._tokens = tokens
+        self.plot = pg.PlotWidget(background=tokens["plot_bg"],enableMenu=False)
+        for axis_name in ("bottom", "left"):
+            axis = self.plot.getAxis(axis_name)
+            axis.setPen(tokens["plot_fg"])
+            axis.setTextPen(tokens["plot_fg"])
         self.plot.setLabel("bottom",labels[xcol])
         self.plot.setLabel("left",labels[ycol])
-        self.plot.plot(self.x,self.y,pen=pg.mkPen("#243e52",width=1.3),connect="finite")
+        curve_color = tokens["plot_fg"] if tokens["is_dark"] else "#243e52"
+        self.plot.plot(self.x,self.y,pen=pg.mkPen(curve_color,width=1.3),connect="finite")
         self.plot.setXRange(lo,hi,padding=.02)
         self.line = self.plot.plot(pen=pg.mkPen("#12856c",width=1.6,style=Qt.DashLine))
-        self.marker = self.plot.plot(pen=None,symbol="o",symbolSize=8,symbolBrush="#0068ac")
+        self.marker = self.plot.plot(pen=None,symbol="o",symbolSize=8,symbolBrush=tokens["accent"])
         layout.addWidget(self.plot,1)
-        layout.addWidget(QLabel("拖动色块或边界，也可输入区间。请确认橙色区域无峰。绿色虚线为基线。"))
+        layout.addWidget(QLabel(ui_text("拖动色块或边界，也可输入区间。请确认橙色区域无峰。绿色虚线为基线。")))
         grid = QGridLayout()
         layout.addLayout(grid)
-        self.second = QCheckBox("噪声区 2")
+        self.second = QCheckBox(ui_text("噪声区 2"))
         noise = saved.get("noise")
         if not isinstance(noise,(list,tuple)) or len(noise) not in (1,2) or not all(map(valid_interval,noise)):
             noise = [[lo,lo+.1*span]]
@@ -131,7 +140,7 @@ class SNRDialog(QDialog):
         signal = saved.get("signal")
         intervals = [signal if valid_interval(signal) else [lo+.12*span,hi],*noise]
         for i,pair in enumerate(intervals):
-            color = "#1176ae" if i==0 else "#c06b16"
+            color = (tokens["accent_text"] if i==0 else tokens["highlight_text"]) if tokens["is_dark"] else ("#1176ae" if i==0 else "#c06b16")
             brush = pg.mkColor(color)
             brush.setAlpha(34)
             band = pg.LinearRegionItem(values=pair,brush=brush,pen=pg.mkPen(color,width=1.5),
@@ -149,14 +158,18 @@ class SNRDialog(QDialog):
             band.sigRegionChanged.connect(lambda _,k=i:self.dragged(k))
         self.details = QLabel()
         grid.addWidget(self.details,0,3,3,1)
-        self.hist = pg.PlotWidget(background="w",enableMenu=False)
+        self.hist = pg.PlotWidget(background=tokens["plot_bg"],enableMenu=False)
+        for axis_name in ("bottom", "left"):
+            axis = self.hist.getAxis(axis_name)
+            axis.setPen(tokens["plot_fg"])
+            axis.setTextPen(tokens["plot_fg"])
         self.hist.setMaximumHeight(115)
         self.hist.setLabel("bottom","噪声偏差")
         self.hist.setLabel("left","点数")
         layout.addWidget(self.hist)
         buttons=QDialogButtonBox(QDialogButtonBox.Save|QDialogButtonBox.Cancel)
         self.save_button=buttons.button(QDialogButtonBox.Save)
-        self.save_button.setText("保存当前列结果")
+        self.save_button.setText(ui_text("保存当前列结果"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -198,14 +211,14 @@ class SNRDialog(QDialog):
             self.line.clear()
             self.marker.clear()
             self.score.setText("SNR  —")
-            self.details.setText("请填写有效数值" if "convert" in str(exc) else str(exc))
+            self.details.setText(ui_message("请填写有效数值" if "convert" in str(exc) else str(exc)))
             return
-        self.score.setText(f"SNR  {r['snr']:.6g}")
-        self.details.setText(summary(r))
+        self.score.setText(ui_message(f"SNR  {r['snr']:.6g}"))
+        self.details.setText(ui_message(summary(r)))
         self.line.setData(self.x,line,connect="finite")
         self.marker.setData([r["position"]],[r["reference"]+(-1 if r["negative"] else 1)*r["peak"]])
         hist,edges=np.histogram(noise,bins=min(60,max(5,int(np.sqrt(len(noise))))))
-        self.hist.plot(edges,hist,stepMode="center",fillLevel=0,brush="#c58547",pen="w")
+        self.hist.plot(edges,hist,stepMode="center",fillLevel=0,brush="#c58547",pen=self._tokens["plot_bg"])
         self.result_data=dict(r,**self.columns)
         self.save_button.setEnabled(True)
 
@@ -231,12 +244,13 @@ class SNRPanel(QWidget):
             self.columns.append(box)
         layout.addLayout(row)
         self.score=QLabel()
-        self.score.setStyleSheet("color:#076980;font-size:15pt;font-weight:600")
+        self.score.setProperty("role", "score")
         self.details=QLabel()
         self.details.setWordWrap(True)
         layout.addWidget(self.score)
         layout.addWidget(self.details,1)
-        self.button=QPushButton("基线法 · 选择区间")
+        self.button=QPushButton(ui_text("基线法 · 选择区间"))
+        self.button.setObjectName("primary")
         self.button.clicked.connect(self.analyze)
         layout.addWidget(self.button)
         self.key=None
@@ -248,7 +262,7 @@ class SNRPanel(QWidget):
         self.key=rows[0]["id"] if len(rows)==1 else None
         self.button.setEnabled(False)
         self.score.setText("SNR  —")
-        self.details.setText("请选择一份实验光谱")
+        self.details.setText(ui_text("请选择一份实验光谱"))
         for box in self.columns:
             box.blockSignals(True)
             box.clear()
@@ -260,11 +274,12 @@ class SNRPanel(QWidget):
             self.records=cat.snr_records(self.key)
             latest=self.records[0] if self.records else dict(x=0,y=1)
             for box,k in zip(self.columns,("x","y")):
+                box.setProperty("userItems", True)
                 box.addItems(self.labels)
                 box.setCurrentIndex(latest[k] if latest[k]<len(self.labels) else -1)
             self.display()
         except (ValueError,OSError,sqlite3.Error) as exc:
-            self.details.setText(str(exc))
+            self.details.setText(ui_message(str(exc)))
         finally:
             for box in self.columns:
                 box.blockSignals(False)
@@ -276,18 +291,18 @@ class SNRPanel(QWidget):
         self.score.setText("SNR  —")
         self.saved=None
         if not valid:
-            self.details.setText("请选择不同的 X 和 Y 列")
+            self.details.setText(ui_text("请选择不同的 X 和 Y 列"))
             return
-        self.details.setText("选择信号峰和无峰噪声区，按原始数据计算。")
+        self.details.setText(ui_text("选择信号峰和无峰噪声区，按原始数据计算。"))
         for r in self.records:
             if (r["x"],r["y"])!=(x,y):
                 continue
             if fingerprint(self.data,x,y)!=r["digest"]:
-                self.details.setText("原始数据已变化，请重新选择区间。")
+                self.details.setText(ui_text("原始数据已变化，请重新选择区间。"))
                 return
             self.saved=r
-            self.score.setText(f"SNR  {r['snr']:.6g}  ·  {BASELINES[baseline_index(r)]}")
-            self.details.setText(summary(r))
+            self.score.setText(ui_message(f"SNR  {r['snr']:.6g}  ·  {BASELINES[baseline_index(r)]}"))
+            self.details.setText(ui_message(summary(r)))
             return
 
     def analyze(self):
@@ -309,4 +324,4 @@ class SNRPanel(QWidget):
             cat.save_snr(key,r)
             self.refresh()
         except (ValueError,OSError,sqlite3.Error) as exc:
-            QMessageBox.warning(self,"信噪比",str(exc))
+            QMessageBox.warning(self,ui_text("信噪比"),ui_message(str(exc)))
