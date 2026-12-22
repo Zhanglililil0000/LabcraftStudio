@@ -16,6 +16,8 @@ python -m tests.test_snr
 python -m tests.test_workflow
 python -m tests.test_app
 python -m scripts.bench
+python -m tests.test_theme
+python -m scripts.bench_theme
 git diff --check
 ```
 
@@ -70,3 +72,8 @@ python -m scripts.bench_workspace
 ## GitHub 上传前
 
 检查 git status --short --untracked-files=all 和 git diff --check。注意新增模块、两个 IPF、测试与文档均应纳入版本管理。本地环境、构建输出、项目数据库及实验数据留在仓库之外。模拟数据保存在 samples/。首次接手可从这四份样例建临时项目验证。不要依赖本机隐藏的备份目录。
+
+## 主题与发布
+
+- theme.py 管理统一主题和独立工具栏文字通知；窗口、浏览器、工作区与画布原位更新已存在的 Qt 项目。主题操作不能触发数据读取、拟合计算、项目写入或历史记录，也不得重建当前绘图方案。
+- 标志统一使用 labcraft/branding/logo.svg；Windows 打包说明见 [packaging/README.md](../packaging/README.md)。版本号在 VERSION。

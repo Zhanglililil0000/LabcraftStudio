@@ -1,5 +1,9 @@
 # Labcraft Studio · Analysis Workspace V2
 
+![Labcraft Studio logo](labcraft/branding/logo.svg)
+
+**Windows x64 用户：** 在 [GitHub Releases](https://github.com/Zhanglililil0000/LabcraftStudio/releases) 下载正式安装包或便携 ZIP。便携版需完整解压后启动 LabcraftStudio.exe，无需安装 Python。源码开发方式见下文。
+
 分析模式支持多张独立光谱图、结构图和 Markdown 笔记混排。点击「工作区布局」调整行列，拖动面板分隔线，按 Ctrl+Shift+E 导出组合图。已有 Storage V2 项目直接打开，原单图方案仍可使用。
 
 [工作区操作](docs/USAGE.md#多面板分析工作区) · [阶段验证与限制](docs/development/Analysis_Workspace_V2_Verification.md)

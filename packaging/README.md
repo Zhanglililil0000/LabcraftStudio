@@ -1,20 +1,24 @@
-# Windows Packaging Guide (LabcraftStudio)
+# Windows Packaging Guide (Labcraft Studio)
 
-Build a standalone `--onedir` portable zip and (when Inno Setup 6 is installed) a double-click `Setup.exe` installer:
+Current version is stored in VERSION at the repository root. On Windows with Python 3.13 x64:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1 -Version 0.1.0
-```
+    py -3.13 -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
+    winget install JRSoftware.InnoSetup
+    powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
 
-Options:
-- `-SkipInstaller`: only build `dist\LabcraftStudio\` and `release\LabcraftStudio-win64-portable-<Version>.zip`.
-- To generate `release\LabcraftStudio-Setup-<Version>.exe`, install Inno Setup 6:
-  ```powershell
-  winget install JRSoftware.InnoSetup
-  ```
+Use -SkipInstaller for only a portable archive. Use -Version x.y.z to override the default package filename version when doing local test builds.
 
-Included scripts:
-- `generate_icon.py`: generates multi-size `build\LabcraftStudio.ico` using PySide6 (no extra deps).
-- `LabcraftStudio.spec`: PyInstaller `--onedir` spec bundling `locales`, `models`, and Qt translations.
-- `installer.iss`: per-user Inno Setup 6 installer script with `.labcraft` file association.
-- `build_windows.ps1`: one-click Windows PowerShell 5.1+ build script.
+- dist/LabcraftStudio/: standalone onedir bundle
+- release/LabcraftStudio-win64-portable-x.y.z.zip: extract the full folder before running LabcraftStudio.exe
+- release/LabcraftStudio-Setup-x.y.z.exe: per-user Inno Setup installer with file association
+- labcraft/branding/logo.svg: shared original logo source
+- generate_icon.py: multi-resolution 16–256 px ICO rendered from the SVG
+- LabcraftStudio.spec: bundles locales, models, logo, version, license and Qt translations
+- installer.iss: per-user Inno Setup 6 installer script
+
+The packages are unsigned. For an offline smoke test, run the bundled LabcraftStudio.exe with --smoke-test and QT_QPA_PLATFORM=offscreen. It opens a blank window, verifies required resources and switches all themes; it never opens a user project.
+
+## Automated release
+
+The Windows release workflow runs on changes to VERSION on main, or on manual dispatch. It runs each regression test module in a separate process, except test_transition, which requires a trusted legacy checkout. It builds and smoke-tests the bundled executable, generates SHA256SUMS.txt, uploads artifacts, then creates the versioned GitHub release. Update VERSION and release-notes.md before a new release. Existing releases are not overwritten. Build output is ignored by Git.

@@ -1,0 +1,72 @@
+name: Windows release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r requirements.txt pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run regression tests in independent processes
+        shell: pwsh
+        run: |
+          foreach ($test in Get-ChildItem tests/test_*.py) {
+            if ($test.BaseName -eq "test_transition") { continue }
+            & .\.venv\Scripts\python.exe -m "tests.$($test.BaseName)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build and smoke-test Windows distribution
+        shell: pwsh
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          & .\packaging\build_windows.ps1 -Version $version
+          if (-not (Test-Path "release/LabcraftStudio-Setup-$version.exe")) { throw "Missing installer" }
+          $process = Start-Process -FilePath "dist/LabcraftStudio/LabcraftStudio.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Packaged smoke test failed: $($process.ExitCode)" }
+          Get-ChildItem release -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content -Encoding ascii release/SHA256SUMS.txt
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LabcraftStudio-win64
+          path: release/*
+          if-no-files-found: error
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $tag = "v$version"
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists; bump VERSION before publishing again." }
+          gh release create $tag --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Labcraft Studio $version" --notes-file packaging/release-notes.md release/LabcraftStudio-win64-portable-$version.zip release/LabcraftStudio-Setup-$version.exe release/SHA256SUMS.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

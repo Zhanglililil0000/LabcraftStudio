@@ -47,10 +47,11 @@ class Thumb(QRunnable):
     def __init__(self,bus,generation,index,path):
         super().__init__()
         self.args=bus,generation,index,path
+        self.tokens=theme_tokens().copy()
 
     def run(self):
         bus,g,i,path=self.args
-        tokens=theme_tokens()
+        tokens=self.tokens
         image=QImage(320,180,QImage.Format_RGB32)
         image.fill(QColor(tokens['plot_bg']))
         error=''

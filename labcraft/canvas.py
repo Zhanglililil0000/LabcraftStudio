@@ -113,6 +113,35 @@ class PlotCanvas:
         align()
         plot.divider=line
 
+    def style_title(self):
+        tokens = theme_tokens()
+        size = pl.fonts(self.cfg)['title']
+        self.chart_title.setStyleSheet(
+            f"font-size:{size}pt;font-weight:600;color:{tokens['plot_title']};"
+            f"background:{tokens['plot_bg']};padding:5px"
+        )
+
+    def refresh_theme(self):
+        """Recolor the existing scene, without reading data or rebuilding plots."""
+        tokens = theme_tokens()
+        self.graph.setBackground(tokens['plot_bg'])
+        self.style_title()
+        for plot in (*self.plots, *getattr(self, 'residual_plots', ())):
+            frame_plot(plot)
+            if hasattr(plot, 'divider'):
+                plot.divider.setPen(pg.mkPen(tokens['plot_divider'], width=3))
+            if plot.legend:
+                legend_color = tokens['plot_fg'] if tokens['is_dark'] else '#20384c'
+                plot.legend.setLabelTextColor(legend_color)
+                if hasattr(plot.legend, 'heading'):
+                    heading = plot.legend.heading
+                    heading.setText(heading.text, color=tokens['plot_fg'] if tokens['is_dark'] else '#152c40')
+        for item in self.graph.ci.items:
+            if hasattr(item, 'empty_caption'):
+                item.setText(item.text, color=tokens['plot_empty'])
+        for note in self.guides.notes:
+            note.refresh_theme()
+
     def draw(self,*,axis_change=False):
         # Switching a Y axis in overlay mode leaves the grid and residual rows
         # intact. Reuse their widgets rather than tearing down the whole scene.
@@ -148,10 +177,7 @@ class PlotCanvas:
         tick_font=QFont(self.font())
         tick_font.setPointSize(sizes['ticks'])
         tokens=theme_tokens()
-        self.chart_title.setStyleSheet(
-            f"font-size:{sizes['title']}pt;font-weight:600;color:{tokens['plot_title']};"
-            f"background:{tokens['plot_bg']};padding:5px"
-        )
+        self.style_title()
         title=self.cfg.get('title','').strip()
         self.chart_title.setText(title)
         self.chart_title.setVisible(bool(title and self.compared()))
@@ -171,7 +197,7 @@ class PlotCanvas:
                 self.graph.clear()
             if not data:
                 caption="原始数据已变化，请核对光谱列及拟合记录"
-                self.graph.addLabel(ui_text(caption)).empty_caption=caption
+                self.graph.addLabel(ui_text(caption),color=tokens['plot_empty']).empty_caption=caption
                 return
             sides={row[-1] for row in data}
             vertical=cfg['mode']=='上下并排'

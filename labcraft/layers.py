@@ -19,7 +19,10 @@ def frame_plot(plot):
     ink = tokens['plot_fg'] if tokens['is_dark'] else '#000000'
     plot.getViewBox().setBorder(pg.mkPen(ink, width=1))
     for edge in ('left','bottom','right','top'):
-        plot.getAxis(edge).setPen(pg.mkPen(ink, width=1))
+        axis = plot.getAxis(edge)
+        axis.setPen(pg.mkPen(ink, width=1))
+        axis.setTextPen(tokens['plot_fg'])
+        axis.setTickPen(ink)
 
 
 class FixedView(pg.ViewBox):

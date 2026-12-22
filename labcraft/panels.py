@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,QFormLayout
     QFrame,QHBoxLayout,QLabel,QMenu,QMessageBox,QPushButton,QScrollArea,QSpinBox,
     QSplitter,QSplitterHandle,QToolButton,QVBoxLayout,QWidget)
 from . import workspace as ws
-from .theme import theme_tokens, ui_icon
+from .theme import ui_icon
 from .assets import FORMATS,kind,resolve
 from .markdown_panel import MarkdownPanel
 
@@ -286,27 +286,17 @@ class Board(QScrollArea):
         return True
 
     def _style_frame(self, frame, active):
-        tokens = theme_tokens()
-        if active:
-            style = (
-                f"QFrame#workspacePanel {{border: 1px solid {tokens['accent_soft_border']}; "
-                f"border-top: 2px solid {tokens['highlight']}; border-radius: 10px; "
-                f"background: {tokens['bg_card']};}}"
-            )
-        else:
-            style = (
-                f"QFrame#workspacePanel {{border: 1px solid {tokens['border_default']}; "
-                f"border-radius: 10px; background: {tokens['bg_card']};}}"
-            )
-        if getattr(frame, 'border_color', None) != style:
-            frame.border_color = style
-            frame.setStyleSheet(style)
+        if frame.property('activePanel') != active:
+            frame.setProperty('activePanel', active)
+            frame.style().unpolish(frame)
+            frame.style().polish(frame)
+            frame.update()
 
     def refresh_theme(self):
-        for k, frame in self.frames.items():
-            self._style_frame(frame, k == self.active)
-            for b, icon_name in getattr(frame, '_tool_buttons', ()):
-                b.setIcon(ui_icon(icon_name, 14))
+        # Active borders are now handled by the application stylesheet.
+        for frame in self.frames.values():
+            for button, icon_name in getattr(frame, '_tool_buttons', ()):
+                button.setIcon(ui_icon(icon_name, 14))
 
     def change(self,root,active,updates=None):
         updates=updates or {}

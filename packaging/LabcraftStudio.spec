@@ -8,6 +8,9 @@ ICON_PATH = ROOT / "build" / "LabcraftStudio.ico"
 datas = [
     (str(ROOT / "labcraft" / "locales"), "labcraft/locales"),
     (str(ROOT / "labcraft" / "models"), "labcraft/models"),
+    (str(ROOT / "labcraft" / "branding"), "labcraft/branding"),
+    (str(ROOT / "VERSION"), "."),
+    (str(ROOT / "LICENSE"), "."),
 ]
 
 zh_qm = Path(QLibraryInfo.path(QLibraryInfo.TranslationsPath)) / "qtbase_zh_CN.qm"

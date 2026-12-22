@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "",
     [switch]$SkipInstaller
 )
 
@@ -7,6 +7,8 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $AppName = "LabcraftStudio"
+if (-not $Version) { $Version = (Get-Content (Join-Path $RepoRoot "VERSION") -Raw).Trim() }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version: $Version" }
 
 if (-not (Test-Path $Python)) {
     throw "Virtual environment Python not found at $Python"
@@ -38,7 +40,9 @@ try {
     $ZipPath = Join-Path $ReleaseDir "$AppName-win64-portable-$Version.zip"
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
     Write-Host "[LabcraftStudio] Creating portable archive $ZipPath..."
-    Compress-Archive -Path (Join-Path $RepoRoot "dist\$AppName\*") -DestinationPath $ZipPath -Force
+    # Zip the whole onedir distribution including PyInstaller runtime libraries.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $RepoRoot "dist\$AppName"), $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
 
     if (-not $SkipInstaller) {
         $Iscc = $null

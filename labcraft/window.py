@@ -8,7 +8,7 @@ from PySide6.QtCore import (
     QFileSystemWatcher, QItemSelectionModel, QSize, QTimer, QUrl,
     Qt,
 )
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
@@ -40,6 +40,7 @@ from .theme import (ThemeSwitcher, apply_theme, cycle_theme, install_hover_toolt
 class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,History,Layers,QMainWindow):
     def __init__(self):
         super().__init__()
+        self.setWindowIcon(QIcon(str(Path(__file__).with_name("branding") / "logo.svg")))
         self.resize(1340,810)
         self.setWindowTitle(ui_text('Labcraft Studio   ·   管理    浏览    绘图'))
         self.setAcceptDrops(True)
@@ -346,6 +347,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         corner_layout.addWidget(self.theme_switcher)
         self.menuBar().setCornerWidget(corner, Qt.TopRightCorner)
         theme_notifier().changed.connect(self.refresh_theme_visuals)
+        theme_notifier().toolbar_labels_changed.connect(self.refresh_toolbar_labels)
         self.board.rebuild()
         self.change_mode(0)
         self.sync_toolbar_tooltips()
@@ -435,8 +437,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             self.main_split.setSizes([248, max(540, w - 610), 340])
             right.setSizes([265, 520])
 
-    def refresh_theme_visuals(self, *_args):
-        tokens = theme_tokens()
+    def refresh_toolbar_labels(self, *_args):
         labels_on = show_toolbar_labels()
         if hasattr(self, 'toolbar_labels_action'):
             self.toolbar_labels_action.blockSignals(True)
@@ -446,6 +447,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         for act in getattr(self, '_bar_group_actions', ()):
             act.setVisible(labels_on and (act not in self.analysis_tools or bool(self.mode.value())))
         self.sync_toolbar_tooltips()
+
+    def refresh_theme_visuals(self, *_args):
         if hasattr(self, '_search_action'):
             self._search_action.setIcon(ui_icon('search', 14))
         for btn, icon_name in getattr(self, 'mode_buttons', ()):
@@ -455,30 +458,25 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         folder_icon = ui_icon('folder', 16)
         file_icon = ui_icon('file_chart', 16)
         if self.cat:
+            recipes_icon = plot_plans_icon()
             for path, node in self.nodes.items():
-                node.setIcon(0, plot_plans_icon() if path == self.cat.recipes else folder_icon)
+                node.setIcon(0, recipes_icon if path == self.cat.recipes else folder_icon)
             for node in self.items.values():
                 node.setIcon(0, file_icon)
+            image_icon, text_icon = ui_icon('file_image', 16), ui_icon('file_text', 16)
             for key, node in getattr(self, 'asset_items', {}).items():
                 category = self.cat.assets.get(key)
-                node.setIcon(0, ui_icon('file_image' if category == 'image' else 'file_text', 16))
+                node.setIcon(0, image_icon if category == 'image' else text_icon)
+            recipe_icon = ui_icon('recipe', 16)
             for node in getattr(self, 'recipe_items', {}).values():
-                node.setIcon(0, ui_icon('recipe', 16))
+                node.setIcon(0, recipe_icon)
             if hasattr(self, 'bin_node') and self.bin_node is not None:
                 self.bin_node.setIcon(0, ui_icon('trash', 16))
-        if hasattr(self, 'browser') and hasattr(self.browser, 'plot'):
-            from .layers import frame_plot
-            self.browser.plot.setBackground(tokens['plot_bg'])
-            frame_plot(self.browser.plot)
-            if self.cat and not self.mode.value():
-                self.preview_current()
-        if hasattr(self, 'board'):
-            self.board.refresh_theme()
-            for frame in self.board.frames.values():
-                panel = getattr(frame, 'content', None)
-                if panel is not None and hasattr(panel, 'graph'):
-                    panel.graph.setBackground(tokens['plot_bg'])
-                    panel.draw()
+        self.browser.refresh_theme(refresh_thumbnails=self.center.currentWidget() is self.browser)
+        self.board.refresh_theme()
+        for panel in self.board.plots():
+            panel.refresh_theme()
+        self.idle_plot.refresh_theme()
 
     @editing('绘图模式')
     def options(self):
@@ -1141,8 +1139,37 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if self.cat: self.cat.db.close()
         super().closeEvent(event)
 
+def smoke_test(app):
+    """Start the packaged app without opening or modifying any user project."""
+    from tempfile import TemporaryDirectory
+    from PySide6.QtCore import QSettings
+    from .ui_language import catalog
+
+    with TemporaryDirectory() as tmp:
+        QSettings.setDefaultFormat(QSettings.IniFormat)
+        QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, tmp)
+        app.setWindowIcon(QIcon(str(Path(__file__).with_name("branding") / "logo.svg")))
+        if app.windowIcon().isNull() or not catalog() or not list(Path(__file__).with_name("models").glob("*.ipf")):
+            return 1
+        configure_language(app)
+        apply_theme(app, "aurora_light")
+        win = Window()
+        win.show()
+        for name in ("darkroom", "titanium", "aurora_light"):
+            apply_theme(app, name)
+            app.processEvents()
+        win.hide()
+        win.deleteLater()
+        app.processEvents()
+    return 0
+
+
 def run():
     app=QApplication(sys.argv)
+    app.setApplicationName("Labcraft Studio")
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("branding") / "logo.svg")))
+    if "--smoke-test" in sys.argv:
+        return smoke_test(app)
     configure_language(app)
     apply_theme(app)
     window=Window()

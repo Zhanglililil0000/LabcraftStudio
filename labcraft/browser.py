@@ -134,6 +134,28 @@ class Browser(QWidget):
         self.raw.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.pages.addWidget(self.raw)
 
+    @staticmethod
+    def preview_palette():
+        if theme_tokens()['is_dark']:
+            return ('#4ca3ff', '#ffa21f', '#c084fc', '#34d399')
+        return ('#004990', '#cb5b23', '#8051a4', '#148772')
+
+    def refresh_theme(self, *, refresh_thumbnails=True):
+        """Keep the current preview, selection, scroll and load-all state."""
+        from .layers import frame_plot
+        self.plot.setBackground(theme_tokens()['plot_bg'])
+        frame_plot(self.plot)
+        palette = self.preview_palette()
+        for i, item in enumerate(self.plot.listDataItems()):
+            item.setPen(pg.mkPen(palette[i % len(palette)], width=1.5))
+        self.translate_more()
+        if refresh_thumbnails and (self.pages.currentWidget() is self.gallery or self.back.isVisible()):
+            self.cancel()
+            # Existing items stay in place. Only their images are replaced by
+            # workers; stale results are discarded by the generation check.
+            for i, (_, path) in enumerate(self.entries[:self.gallery.count() - int(self.more is not None)]):
+                self.pool.start(Thumb(self.bus, self.generation, i, path))
+
     def cancel(self):
         self.generation+=1
         self.pool.clear()
@@ -299,8 +321,7 @@ class Browser(QWidget):
             self.plot.clear()
             self.plot.setLabel('bottom',labels[0])
             self.plot.setLabel('left',labels[1] if len(labels)==2 else 'Intensity')
-            tokens=theme_tokens()
-            palette=['#4ca3ff','#ffa21f','#c084fc','#34d399'] if tokens['is_dark'] else ['#004990','#cb5b23','#8051a4','#148772']
+            palette=self.preview_palette()
             for i in range(1,min(a.shape[1],9)):
                 c=palette[(i-1)%4]
                 self.plot.plot(a[:,0],a[:,i],pen=pg.mkPen(c,width=1.5),autoDownsample=True)

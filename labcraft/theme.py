@@ -263,6 +263,7 @@ ICON_PATHS = {
 
 class _ThemeNotifier(QObject):
     changed = Signal(str)
+    toolbar_labels_changed = Signal(bool)
 
 
 _notifier = _ThemeNotifier()
@@ -296,10 +297,12 @@ def saved_toolbar_labels():
 def set_toolbar_labels(enabled, persist=True):
     global _toolbar_labels
     flag = bool(enabled)
+    changed = flag != _toolbar_labels
     _toolbar_labels = flag
     if persist:
         _settings().setValue("ui/toolbar_labels", flag)
-    _notifier.changed.emit(_current_theme)
+    if changed:
+        _notifier.toolbar_labels_changed.emit(flag)
     return flag
 
 
@@ -920,6 +923,10 @@ QFrame#workspacePanel {{
     border: 1px solid {tokens['border_default']};
     border-radius: 10px;
 }}
+QFrame#workspacePanel[activePanel="true"] {{
+    border: 1px solid {tokens['accent_soft_border']};
+    border-top: 2px solid {tokens['highlight']};
+}}
 QToolButton[role="panelTool"] {{
     font-size: 13px;
     padding: 2px 5px;
@@ -1041,39 +1048,61 @@ class _FastToolTipStyle(QProxyStyle):
                     view.viewport().setAutoFillBackground(False)
 
 
+@lru_cache(maxsize=len(THEMES))
+def _stylesheet_for(name):
+    return build_stylesheet(THEMES[name], name)
+
+
 def apply_theme(app=None, theme_name=None, persist=False):
     global _current_theme, _toolbar_labels
     app = app or QApplication.instance()
     chosen = theme_name if theme_name in THEMES else saved_theme_name()
-    _current_theme = chosen
-    _toolbar_labels = saved_toolbar_labels()
     if persist:
         _settings().setValue("ui/theme", chosen)
+    # QApplication.style() returns Qt's stylesheet wrapper after a QSS is
+    # installed, not our proxy. Keep track of initialization explicitly.
+    installed = app is not None and getattr(app, "_labcraft_theme_installed", False)
+    if installed and chosen == _current_theme and app.styleSheet() == _stylesheet_for(chosen):
+        return chosen
+
+    _current_theme = chosen
+    if not installed:
+        _toolbar_labels = saved_toolbar_labels()
     tokens = THEMES[chosen]
     pg.setConfigOptions(background=tokens["plot_bg"], foreground=tokens["plot_fg"], antialias=True)
-    if app is not None:
-        if not isinstance(app.style(), _FastToolTipStyle):
-            app.setStyle(_FastToolTipStyle("Fusion"))
-        palette = QPalette()
-        roles = {
-            "Window": tokens["bg_app"],
-            "WindowText": tokens["text_primary"],
-            "Base": tokens["bg_card"],
-            "AlternateBase": tokens["bg_table_stripe"],
-            "Text": tokens["text_primary"],
-            "Button": tokens["bg_card"],
-            "ButtonText": tokens["text_primary"],
-            "Highlight": tokens["accent_soft"],
-            "HighlightedText": tokens["accent_text"],
-            "ToolTipBase": tokens["bg_card"],
-            "ToolTipText": tokens["text_primary"],
-            "PlaceholderText": tokens["text_muted"],
-        }
-        for role, color in roles.items():
-            palette.setColor(getattr(QPalette, role), QColor(color))
-        app.setPalette(palette)
-        app.setStyleSheet(build_stylesheet(tokens, chosen))
-    _notifier.changed.emit(chosen)
+    windows = []
+    try:
+        if app is not None:
+            windows = [w for w in app.topLevelWidgets() if w.isVisible() and w.updatesEnabled()]
+            for w in windows:
+                w.setUpdatesEnabled(False)
+            if not installed:
+                app.setStyle(_FastToolTipStyle("Fusion"))
+                app._labcraft_theme_installed = True
+            palette = QPalette()
+            roles = {
+                "Window": tokens["bg_app"],
+                "WindowText": tokens["text_primary"],
+                "Base": tokens["bg_card"],
+                "AlternateBase": tokens["bg_table_stripe"],
+                "Text": tokens["text_primary"],
+                "Button": tokens["bg_card"],
+                "ButtonText": tokens["text_primary"],
+                "Highlight": tokens["accent_soft"],
+                "HighlightedText": tokens["accent_text"],
+                "ToolTipBase": tokens["bg_card"],
+                "ToolTipText": tokens["text_primary"],
+                "PlaceholderText": tokens["text_muted"],
+            }
+            for role, color in roles.items():
+                palette.setColor(getattr(QPalette, role), QColor(color))
+            if app.palette() != palette:
+                app.setPalette(palette)
+            app.setStyleSheet(_stylesheet_for(chosen))
+        _notifier.changed.emit(chosen)
+    finally:
+        for w in windows:
+            w.setUpdatesEnabled(True)
     return chosen
 
 

@@ -24,11 +24,7 @@ class Note(QGraphicsTextItem):
         self.index=index
         self.note=data
         self.setPlainText(data['text'])
-        tokens = theme_tokens()
-        color = data['color']
-        if tokens['is_dark'] and color.lower() in ('#20384c', '#152c40', '#000000'):
-            color = tokens['plot_fg']
-        self.setDefaultTextColor(QColor(color))
+        self.refresh_theme()
         font=self.font()
         font.setPointSize(data['size'])
         self.setFont(font)
@@ -37,6 +33,13 @@ class Note(QGraphicsTextItem):
         if not data['lock']: self.setCursor(Qt.SizeAllCursor)
         self.view.sigResized.connect(self.reposition)
         self.reposition()
+
+    def refresh_theme(self):
+        tokens = theme_tokens()
+        color = self.note['color']
+        if tokens['is_dark'] and color.lower() in ('#20384c', '#152c40', '#000000'):
+            color = tokens['plot_fg']
+        self.setDefaultTextColor(QColor(color))
 
     def reposition(self):
         rect=self.view.rect()
