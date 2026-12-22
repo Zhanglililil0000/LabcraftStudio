@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
 )
 from .catalog import valid_name
+from .custom_fit import Formula, name_of, real_model, restore
 from .fit_models import VOIGT, MODEL, OUTPUTS, response
 
 MAX_POINTS = 1000000
@@ -41,19 +42,23 @@ def sampling(x, mode, start, stop, count, step):
     return grid
 
 
-def write_csv(path,x,values,component,selected,model=MODEL):
-    z=response(x,values,component,model)
-    intensity=abs(z)**2
+def write_csv(path,x,values,component,selected,model=MODEL,*,held=None):
+    z=response(x,values,component,model,held=held)
+    if real_model(model) and set(selected)!={"Fit"}:
+        raise ValueError("实数函数仅输出拟合值")
+    intensity=z if real_model(model) else abs(z)**2
     if model==VOIGT and any(v<0 for v in values[4::4]) and set(selected)&{"Real","Imag"}:
-        z=response(x,values,component,model,helper=True)
-    fields={"Intensity":lambda:intensity,"Real":lambda:z.real,"Imag":lambda:z.imag}
+        z=response(x,values,component,model,helper=True,held=held)
+    fields={"Fit":lambda:intensity,"Intensity":lambda:intensity,"Real":lambda:z.real,"Imag":lambda:z.imag}
     if not selected:
         raise ValueError("请至少选择一项输出")
     data=np.column_stack([x]+[fields[k]() for k in selected])
     if not np.isfinite(data).all():
         raise ValueError("结果包含非有限值，请检查参数与范围")
-    suffix="" if component is None else ("_NR" if component==0 else f"_Peak{component}")
-    header="Wavenumber_cm-1,"+",".join(k+suffix for k in selected)
+    custom=isinstance(model,Formula)
+    background="_Background" if custom else "_NR"
+    suffix="" if component is None else (background if component==0 else f"_Peak{component}")
+    header=("X," if custom else "Wavenumber_cm-1,")+",".join(k+suffix for k in selected)
     dest=QSaveFile(str(path))
     if not dest.open(QIODevice.WriteOnly):
         raise OSError(dest.errorString())
@@ -83,13 +88,16 @@ class ExportDialog(QDialog):
         if not len(self.x):
             raise ValueError("没有有效的横坐标")
         form=QFormLayout(self)
-        part="总谱" if component is None else ("非共振" if component==0 else f"峰 {component}")
+        model=restore(record)
+        background="背景" if isinstance(model,Formula) else "非共振"
+        part="总谱" if component is None else (background if component==0 else f"峰 {component}")
         form.addRow(ui_text("拟合记录"),QLabel(record["name"]+" · "+ui_message(part)))
-        form.addRow(ui_text("函数"),QLabel(record["model"].split("@")[0]))
+        form.addRow(ui_text("函数"),QLabel(name_of(model)))
         row=QHBoxLayout()
         self.fields={}
-        for key,label in zip(("Intensity","Real","Imag"),OUTPUTS):
-            box=QCheckBox(label)
+        outputs=[("Fit","拟合值")] if real_model(model) else zip(("Intensity","Real","Imag"),OUTPUTS)
+        for key,label in outputs:
+            box=QCheckBox(ui_text(label))
             box.setChecked(True)
             row.addWidget(box)
             self.fields[key]=box
@@ -168,7 +176,8 @@ class ExportDialog(QDialog):
             if path.exists() and QMessageBox.question(self,ui_text("覆盖文件"),ui_message(f"覆盖已有文件 {path}？"),
                     QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
                 return
-            write_csv(path,x,self.record["values"],self.component,selected,self.record["model"])
+            write_csv(path,x,self.record["values"],self.component,selected,restore(self.record),
+                      held=self.record.get("held"))
         except (OSError,ValueError) as exc:
             QMessageBox.warning(self,ui_text("无法导出"),ui_message(str(exc)))
             return

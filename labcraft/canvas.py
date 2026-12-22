@@ -50,7 +50,7 @@ class PlotCanvas:
                 try:
                     original=array
                     array=derived(array,layer['fit'],layer['output'],layer.get('component'))
-                    if layer['output']=='拟合强度' and layer.get('residual'):
+                    if layer['output'] in ('拟合强度','拟合值') and layer.get('residual'):
                         y=layer['y']
                         residuals[len(paths)]=original[:,y]-array[:,y]
                 except ValueError as exc:

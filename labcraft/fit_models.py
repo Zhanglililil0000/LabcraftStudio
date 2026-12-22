@@ -5,6 +5,8 @@ import sys
 
 import numpy as np
 
+from .custom_fit import Formula, ARCHIVE, restore, real_model
+
 _MODELS_DIR = (
     Path(sys._MEIPASS) / "labcraft" / "models"
     if getattr(sys, "frozen", False)
@@ -52,10 +54,14 @@ def stride(model):
 
 
 def peak_count(values,model):
+    if isinstance(model,Formula): return model.count(values)
+    if model==ARCHIVE: return len(values)
     return (len(values)-2)//stride(model)
 
 
 def parameters(count,model=MODEL):
+    if isinstance(model,Formula): return model.labels(count)
+    if model==ARCHIVE: return [f"K{i}" for i in range(count)]
     names = ["非共振实部", "非共振虚部"]
     for i in range(1, count + 1):
         names.extend([f"A{i} · 振幅", f"ω{i} · 中心 (cm⁻¹)", f"Γ{i} · HWHM (cm⁻¹)"])
@@ -66,25 +72,40 @@ def parameters(count,model=MODEL):
     return names
 
 
-def validate(values,model=MODEL):
+def validate(values,model=MODEL,*,held=None):
     w = np.asarray(values, dtype=float)
+    if model==ARCHIVE or isinstance(model,Formula):
+        if w.ndim!=1 or not len(w) or not np.isfinite(w).all():
+            raise ValueError("请填写有限的系数值")
+        if isinstance(model,Formula): model.count(w)
+        return w
     size=stride(model)
     if w.ndim != 1 or len(w) < 2+size or (len(w)-2) % size or not np.isfinite(w).all():
         raise ValueError(f"{model.split('@')[0]} 需要 2 + {size}N 个有限数值，请核对函数及系数表")
+    # A fixed zero amplitude disables only this dataset's peak. Its center
+    # and other parameters may still be linked to an active peak elsewhere.
+    if held is not None and len(held)!=len(w):
+        raise ValueError("固定标记与系数数量不符")
+    disabled=np.zeros(len(w[2::size]),dtype=bool)
+    if held is not None:
+        disabled=(w[2::size]==0) & np.array([flag is True for flag in held[2::size]])
+    width=w[4::size]
     if model in TITLES:
         sigma=w[5::size]
         if model==VOIGT:
             sigma=abs(sigma)
-        if np.any((w[4::size]==0) & (sigma<1e-12)):
+        if np.any((width==0) & (sigma<1e-12) & ~disabled):
             raise ValueError("洛伦兹和高斯有效宽度不能同时为零")
-    elif np.any(w[4::size] <= 0):
+    elif np.any((width<0) | ((width==0) & ~disabled)):
         raise ValueError("每个峰的半高半宽必须大于零")
     return w
 
 
-def response(x, values, component=None, model=MODEL, *, helper=False):
+def response(x, values, component=None, model=MODEL, *, helper=False, held=None):
     x = np.asarray(x, dtype=float)
-    w = validate(values,model)
+    w = validate(values,model,held=held)
+    if model==ARCHIVE: raise ValueError("仅保存参数，无法计算曲线")
+    if isinstance(model,Formula): return model.response(x,w,component)
     peaks=w[2:].reshape(-1,stride(model))
     if component is not None and not 0 <= component <= len(peaks):
         raise ValueError("峰编号超出范围")
@@ -93,6 +114,8 @@ def response(x, values, component=None, model=MODEL, *, helper=False):
         if component is not None and i != component:
             continue
         amplitude,center,width=peak[:3]
+        if amplitude==0:
+            continue  # Avoid 0/0 at the center of a disabled peak.
         if model in TITLES:
             from .voigt import peak as voigt_peak
             numerical=model==VOIGT
@@ -111,7 +134,8 @@ def fingerprint(data, x, y):
 
 
 def check(data, record):
-    if record["model"] not in SOURCES:
+    model=restore(record)
+    if not isinstance(model,Formula) and model!=ARCHIVE and model not in SOURCES:
         raise ValueError("无法识别拟合模型版本")
     x, y = record["x"], record["y"]
     if min(x, y) < 0 or max(x, y) >= data.shape[1] or fingerprint(data, x, y) != record["digest"]:
@@ -119,18 +143,26 @@ def check(data, record):
 
 
 def derived(data, record, output, component=None):
-    if output not in (*OUTPUTS, "残差"):
+    if output not in (*OUTPUTS, "拟合值", "残差"):
         raise ValueError("无法识别拟合输出")
     if output == "残差" and component is not None:
         raise ValueError("只有总谱可以计算残差")
     check(data, record)
     x, y = record["x"], record["y"]
-    z = response(data[:, x], record["values"],component,record["model"],helper=output in ("实部","虚部"))
+    model=restore(record)
+    if real_model(model) and output not in ("拟合值","残差"):
+        raise ValueError("实数函数仅输出拟合值")
+    z = response(data[:, x], record["values"],component,model,
+                 helper=output in ("实部","虚部"),held=record.get("held"))
+    if output=="拟合值" and not real_model(model):
+        raise ValueError("无法识别拟合输出")
+    fitted=z if real_model(model) else abs(z)**2
     result = data.astype(float, copy=True)
     result[:, y] = {
-        "拟合强度": lambda: abs(z)**2,
+        "拟合值": lambda: fitted,
+        "拟合强度": lambda: fitted,
         "实部": lambda: z.real,
         "虚部": lambda: z.imag,
-        "残差": lambda: data[:, y] - abs(z)**2,
+        "残差": lambda: data[:, y] - fitted,
     }[output]()
     return result

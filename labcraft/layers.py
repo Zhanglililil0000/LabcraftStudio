@@ -522,7 +522,7 @@ class Layers:
     @editing('残差显示')
     def set_residual(self):
         i=self.stack.currentRow()
-        if i<0 or self.layers[i].get('output')!='拟合强度' or self.layers[i].get('component') is not None: return
+        if i<0 or self.layers[i].get('output') not in ('拟合强度','拟合值') or self.layers[i].get('component') is not None: return
         self.layers[i]['residual']=self.residual_toggle.isChecked()
         self.cfg['split_residuals']=bool(self.residual_mode.currentIndex())
         self.draw()
@@ -532,7 +532,7 @@ class Layers:
         for button,enabled in zip(self.layer_tools,(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
             button.setEnabled(enabled)
         self.editor.setVisible(i>=0)
-        fit=i>=0 and self.layers[i].get('output')=='拟合强度' and self.layers[i].get('component') is None
+        fit=i>=0 and self.layers[i].get('output') in ('拟合强度','拟合值') and self.layers[i].get('component') is None
         self.residual_toggle.setVisible(fit)
         self.residual_mode.setVisible(fit)
         self.residual_toggle.setChecked(fit and self.layers[i].get('residual',False))

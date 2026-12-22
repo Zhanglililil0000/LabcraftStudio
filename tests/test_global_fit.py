@@ -27,6 +27,16 @@ sample = """Global fit results
   2 K2[sfg_lor][root:ppp] 0.0921385 +- 0.0360947
   3 K3[sfg_lor][root:ssp] 2951.67 +- 0.178573 ** LINKED to data set root:ssp coefficient 3: K3[sfg_lor][root:ssp]
   4 K4[sfg_lor][root:ssp] 2.41184 +- 0.243026 ** LINKED to data set root:ssp coefficient 4: K4[sfg_lor][root:ssp]"""
+# The second resonance exists only in SSP. PPP retains its three locked slots.
+paired=sample.replace("  Data Set:   root:ppp","""  5 K5[sfg_lor][root:ssp] 4
+  6 K6[sfg_lor][root:ssp] 2951
+  7 K7[sfg_lor][root:ssp] 2
+  Data Set:   root:ppp""")
+paired+="".join(f"\n  {i} K{i}[sfg_lor][root:ppp] 0 +- 0 *HELD*" for i in range(5,8))
+for invalid in (paired.replace("K5[sfg_lor][root:ppp] 0 +- 0 *HELD*", "K5[sfg_lor][root:ppp] 0 +- 0"),
+                paired.replace("K5[sfg_lor][root:ppp] 0", "K5[sfg_lor][root:ppp] 1")):
+    with np.testing.assert_raises(ValueError):
+        parse_global(invalid)
 run = parse_global(sample)
 assert len(run["params"]) == 7
 assert run["datasets"][1]["refs"] == [5,1,6,3,4]
@@ -47,7 +57,8 @@ with TemporaryDirectory(dir=".") as tmp:
     panel = w.fits
     w.tree.setCurrentItem(w.items["ssp.csv"])
     def paste(d):
-        d.raw.setPlainText(sample)
+        d.raw.setPlainText(paired)
+        assert d.save_button.isEnabled(),d.feedback.text()
         d.accept()
         return d.result()
     with patch.object(ParameterDialog,"exec",paste):
@@ -55,6 +66,10 @@ with TemporaryDirectory(dir=".") as tmp:
     assert panel.records.count()==1
     r = panel.records.currentData()
     assert r["held"][1] and r["errors"][1]==0
+    from labcraft.fit_models import derived
+    from labcraft.spectra import read
+    data=read(root/"ssp.csv")[1]
+    np.testing.assert_allclose(derived(data,r,"虚部",2)[:,1],[2,1.6])
     with np.testing.assert_raises(ValueError):
         w.cat.save_global("Igor · 1",run,[("both.csv",{}),("ppp.csv",{})])
     assert not w.cat.fit_records("both.csv")
@@ -63,13 +78,29 @@ with TemporaryDirectory(dir=".") as tmp:
     assert w.open(root)
     w.tree.setCurrentItem(w.items["ppp.csv"])
     r = panel.records.currentData()
-    assert r["group"]=="pair" and r["values"]==[.00384947,0,.0921385,2951.67,2.41184]
-    assert r["shared"][3]=="root:ssp K3" and r["raw"]==sample
+    assert r["group"]=="pair" and r["values"]==[.00384947,0,.0921385,2951.67,2.41184,0,0,0]
+    assert r["shared"][3]=="root:ssp K3" and r["raw"]==paired
+    assert r["held"][5:]==[True]*3 and panel.component.count()==4
+    data=read(root/"ppp.csv")[1]
+    expected=abs(.00384947+.0921385/(2951.67-data[:,0]-2.41184j))**2
+    np.testing.assert_allclose(derived(data,r,"残差")[:,1],data[:,1]-expected)
+    from labcraft.fit_export import ExportDialog
+    export=ExportDialog(panel,r,data[:,0],2,root/"ppp.csv")
+    export.filename.setText("zero.csv")
+    with patch.object(QMessageBox,"warning",side_effect=AssertionError):
+        export.accept()
+    np.testing.assert_array_equal(np.loadtxt(root/"zero.csv",delimiter=",",skiprows=1)[:,1:],np.zeros((2,3)))
     panel.add_layer()
     before=w.data()[0][2]
+    np.testing.assert_allclose(before,expected)
+    with patch.object(w,"recipe_destination",return_value=("held",w.cat.recipes)):
+        plan=w.save()
+    assert plan
     with patch.object(QMessageBox,"question",return_value=QMessageBox.Yes):
         panel.manage(True)
     assert not w.cat.fit_records("ssp.csv") and not w.cat.fit_records("ppp.csv")
+    assert w.open(root)
+    w.load(path=plan)
     np.testing.assert_allclose(w.data()[0][2],before)
     w.tree.setCurrentItem(w.items["both.csv"])
     with patch.object(ParameterDialog,"exec",paste):

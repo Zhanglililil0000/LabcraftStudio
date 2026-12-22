@@ -3,6 +3,7 @@ import math
 import re
 
 from .fit_models import MODEL, validate
+from .custom_fit import snapshot
 
 NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 ROW = re.compile(
@@ -40,6 +41,6 @@ def ordinary_fit(raw,model=MODEL):
         if i not in rows:
             raise ValueError(f"缺少 K{i}，请检查系数表")
     values, errors, held = map(list, zip(*(rows[i] for i in range(len(rows)))))
-    validate(values,model)
-    return dict(model=model,values=values, errors=errors, held=held, raw=raw,
+    validate(values,model,held=held)
+    return dict(**snapshot(model),values=values, errors=errors, held=held, raw=raw,
                 source="igor_ordinary", error_kind="1σ" if header else None)

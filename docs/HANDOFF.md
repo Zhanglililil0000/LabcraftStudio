@@ -11,6 +11,7 @@ git status --short
 python -m tests.test_voigt
 python -m tests.test_fit
 python -m tests.test_global_fit
+python -m tests.test_custom_fit
 python -m tests.test_modalities
 python -m tests.test_snr
 python -m tests.test_workflow
@@ -59,6 +60,7 @@ python -m scripts.bench_workspace
 | snr.py | 基线法、信号区与噪声区、直方图和按列保存测量结果 |
 | fit_models.py、models/ | 受版本控制的计算模型、参数定义和 IPF 原件 |
 | igor.py、global_fit.py | 普通系数表解析、全局数据集关联和共享参数 |
+| custom_fit.py、formula_dialog.py | [自定义公式、参数归档和试算预览](CUSTOM_FITS.md) |
 | fit_panel.py、fit_export.py | 新建、粘贴预览、记录管理、图层和 CSV 导出 |
 
 ## 存储与兼容

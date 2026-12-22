@@ -109,9 +109,10 @@ with TemporaryDirectory(dir=".") as tmp:
     assert (folder / key).read_bytes() == original
     with np.testing.assert_raises(ValueError):
         check(data + 1, record)
+    held_sample = sample + "\nK5=0 +- 0 *HELD*\nK6=3000 *HELD*\nK7=0 *HELD*"
     def paste_sample():
         dlg = app.activeModalWidget()
-        dlg.raw.setPlainText(sample)
+        dlg.raw.setPlainText(held_sample)
         dlg.save_button.click() if dlg.save_button.isEnabled() else dlg.reject()
     QTimer.singleShot(0, paste_sample)
     panel.paste.click()
@@ -120,9 +121,10 @@ with TemporaryDirectory(dir=".") as tmp:
     w.tree.setCurrentItem(w.items[moved])
     panel.records.setCurrentIndex(2)
     imported = panel.records.currentData()
-    assert imported["raw"] == sample and imported["held"][1] is None
-    assert imported["values"] == [.025376, 0, .3795, 2951.4, 2.6451]
-    assert imported["errors"] == [.000145, 0, .00154, .0103, .0131]
+    assert imported["raw"] == held_sample and imported["held"][1] is None
+    assert imported["values"] == [.025376, 0, .3795, 2951.4, 2.6451, 0, 3000, 0]
+    assert imported["held"][5:] == [True]*3 and "固定" in panel.grid.item(7,0).text()
+    assert imported["errors"] == [.000145, 0, .00154, .0103, .0131, 0, None, None]
     assert panel.grid.horizontalHeaderItem(2).text() == "误差 (1σ)"
     w.load(path=recipe)
     panel.output.setCurrentIndex(0)
@@ -156,6 +158,7 @@ with TemporaryDirectory(dir=".") as tmp:
     with patch.object(QMessageBox,'exec',return_value=QMessageBox.Save):
         assert w.close()
     import json
-    assert len(json.loads(recipe.read_text(encoding="utf8"))["layers"])==5
+    saved=json.loads(recipe.read_text(encoding="utf8"))["layers"]
+    assert len(saved)==5 and saved[-1]["fit"]["held"][5:]==[True]*3
     app.processEvents()
 print("PASS fit")

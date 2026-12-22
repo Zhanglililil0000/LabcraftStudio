@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from labcraft.fit_panel import ParameterDialog
 from labcraft.fit_models import CHARGED, VOIGT, FADDEEVA, response, validate
 from labcraft.fit_export import write_csv
+from labcraft.igor import ordinary_fit
 from labcraft.global_fit import parse_global, projection
 from labcraft.window import Window
 
@@ -45,6 +46,21 @@ def global_text(model):
 
 app=QApplication.instance() or QApplication([])
 x=np.array([2999.,3000.,3001.])
+# A locked, absent first peak must not shift the active second peak.
+for model in (CHARGED,VOIGT,FADDEEVA):
+    raw="\n".join(f"K{i}={v}"+(" *HELD*" if 2<=i<6 else "")
+                  for i,v in enumerate([1,-1,0,3000,0,0,4,2999,2,0]))
+    record=ordinary_fit(raw,model)
+    coeffs,held=record["values"],record["held"]
+    active=4/(2999-x-2j)
+    with np.errstate(divide="raise",invalid="raise"):
+        np.testing.assert_allclose(response(x,coeffs,model=model,held=held),1-1j+active)
+        np.testing.assert_array_equal(response(x,coeffs,1,model,held=held),0j)
+        np.testing.assert_allclose(response(x,coeffs,2,model,held=held),active)
+    with np.testing.assert_raises(ValueError):
+        validate(coeffs,model)
+    with np.testing.assert_raises(ValueError):
+        ordinary_fit(raw.replace("K2=0 *HELD*","K2=0 +- 0"),model)
 values=[1,-1,-3,3000,1,2,4,2999,2,0]
 # Independent full-line reference for the analytic model via Gaussian quadrature grid.
 t=np.linspace(-18,18,36001)

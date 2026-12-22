@@ -5,6 +5,7 @@ from collections import Counter
 
 from .igor import NUMBER
 from .fit_models import SOURCES, validate
+from .custom_fit import ARCHIVE, Formula, name_of, snapshot
 
 DATA = re.compile(r"Data Set:\s*(.+?)\s+vs\s+(.+?)\s*;\s*Function:\s*(\S+)", re.I)
 COEFF = (
@@ -13,21 +14,28 @@ COEFF = (
     r"(?:\s*\*\*\s*LINKED to data set (.+?) coefficient (\d+):\s*K(\d+)\[FUNCTION\]\[([^]]+)\])?")
 
 
-def global_model(raw):
-    names={m[3].casefold() for line in raw.splitlines() if (m:=DATA.fullmatch(line.strip().lstrip("\ufeff").strip()))}
+def function_name(raw):
+    names={m[3].casefold():m[3] for line in raw.splitlines() if (m:=DATA.fullmatch(line.strip().lstrip("\ufeff").strip()))}
     if len(names)>1:
         raise ValueError("当前仅支持各数据集使用同一函数的全局拟合")
-    for key in SOURCES:
-        if key.split("@")[0].casefold() in names:
+    if not names: raise ValueError("未找到支持的全局拟合函数，请检查 Function 字段")
+    return next(iter(names.values()))
+
+
+def global_model(raw,custom=()):
+    name=function_name(raw)
+    for key in (*SOURCES,*custom):
+        if name_of(key).casefold()==name.casefold():
             return key
     raise ValueError("未找到支持的全局拟合函数，请检查 Function 字段")
 
 
 def parse_global(raw,model=None):
-    detected=global_model(raw)
+    function=function_name(raw)
+    detected=ARCHIVE if model==ARCHIVE else global_model(raw,[model] if isinstance(model,Formula) else ())
     if model is not None and model!=detected:
-        raise ValueError(f"日志中的函数为 {detected.split('@')[0]}，请核对所选函数")
-    coeff=re.compile(COEFF.replace("FUNCTION",re.escape(detected.split("@")[0])),re.I)
+        raise ValueError(f"日志中的函数为 {name_of(detected)}，请核对所选函数")
+    coeff=re.compile(COEFF.replace("FUNCTION",re.escape(function)),re.I)
     stats, datasets, rows = {}, {}, {}
     wave = None
     for n, line in enumerate(raw.strip().splitlines(), 1):
@@ -87,8 +95,9 @@ def parse_global(raw,model=None):
             if rows[ds["wave"], i][1:] != rows[owner][1:]:
                 raise ValueError(f"{ds['wave']} K{i} 与共享参数不一致")
             refs.append(ids[owner])
-        validate([params[j]["value"] for j in refs],detected)
-    return dict(model=detected,raw=raw, stats=stats, datasets=list(datasets.values()), params=params)
+        validate([params[j]["value"] for j in refs],detected,
+                 held=[params[j]["held"] for j in refs])
+    return dict(**snapshot(detected),raw=raw, stats=stats, datasets=list(datasets.values()), params=params)
 
 
 def projection(run, ds):
