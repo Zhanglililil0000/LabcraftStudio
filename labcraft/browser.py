@@ -119,6 +119,7 @@ class Browser(QWidget):
         self.pages.addWidget(self.details)
         from .layers import FixedView, frame_plot
         self.plot=pg.PlotWidget(viewBox=FixedView(),enableMenu=False)
+        host.magnifier.watch(self.plot)
         frame_plot(self.plot)
         self.plot.showGrid(x=True,y=True,alpha=.14)
         self.details.addTab(self.plot,ui_text('曲线'))

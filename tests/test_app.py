@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert [d[3] for d in w.data()]==[l['color'] for l in w.layers]
     w.undo()
     assert [l['color'] for l in w.layers]==original_colors
-    w.stack.item(1).setCheckState(Qt.Unchecked)
+    w.stack.item(1).setCheckState(0,Qt.Unchecked)
     def visible_palette():
         dialog=app.activeModalWidget()
         dialog.visible_only.setChecked(True)
@@ -392,12 +392,12 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     w.tabs.setCurrentIndex(0)
     pl.export(root.parent/'dual.svg',w.data(),w.cfg)
     assert 'Signal (counts)' in (root.parent/'dual.svg').read_text(encoding='utf8')
-    w.stack.item(0).setCheckState(Qt.Unchecked)
+    w.stack.item(0).setCheckState(0,Qt.Unchecked)
     assert w.plots[0].right_only and not w.right_views
-    w.stack.item(0).setCheckState(Qt.Checked)
-    w.stack.item(1).setCheckState(Qt.Unchecked)
+    w.stack.item(0).setCheckState(0,Qt.Checked)
+    w.stack.item(1).setCheckState(0,Qt.Unchecked)
     assert not w.right_views and not w.plots[0].getAxis('right').isVisible()
-    w.stack.item(1).setCheckState(Qt.Checked)
+    w.stack.item(1).setCheckState(0,Qt.Checked)
     w.stack.setCurrentRow(1)
     assert [w.layoutMode.itemText(i) for i in range(3)]==['叠加','上下并排','左右并排']
     for index,filename in [(1,'vertical'),(2,'horizontal')]:
@@ -548,7 +548,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     w.ranges['x'][1].setText('3050')
     w.set_ranges()
     w.shift(1)
-    w.stack.item(0).setCheckState(Qt.Unchecked)
+    w.stack.item(0).setCheckState(0,Qt.Unchecked)
     assert len(w.data())==1 and w.data()[0][3:6]==('#a52061','--',3.4)
     pl.export(moved/'visible.svg',w.data(),w.cfg)
     svg=(moved/'visible.svg').read_text(encoding='utf8')

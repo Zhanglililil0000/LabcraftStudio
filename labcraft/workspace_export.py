@@ -39,7 +39,7 @@ class Options:
 
 def plot_renderer(plot,transparent,rect):
     from matplotlib import rc_context
-    data=plot.data()
+    data=plot.plot_data()
     if not data:
         raise ValueError('没有可绘制的图层')
     cfg=plot.cfg
@@ -101,13 +101,16 @@ def page(board,options,painter,scale,*,svg=False,preview=False):
             number+=1
             painter.setClipRect(rect)
             if isinstance(content,PlotPanel):
-                missing=any(l['visible'] and l['id'] not in board.host.cat.files for l in content.layers)
-                if missing or not content.compared():
+                missing=any(pl.layer_visible(l) and l.get('source')!='parameters' and l['id'] not in board.host.cat.files for l in content.layers)
+                if missing or not content.has_visible_layers():
                     notes.append(f'第 {number} 格缺少可见光谱')
                     painter.drawText(rect,Qt.AlignCenter,ui_text('无可用光谱'))
                 else:
                     renderer=plot_renderer(content,opt.transparent,rect)
                     renderer.render(painter,rect)
+            elif frame.spec['type']=='parameter_table':
+                if not content.paint_table(painter,rect,opt.font) and not opt.crop:
+                    notes.append(f'第 {number} 格参数表超出版面，请调整字号、页面或允许裁剪')
             elif isinstance(content,ImagePanel):
                 if svg and content.zoom>1:
                     # QSvgGenerator ignores painter clipping. Bound a cropped view explicitly.
@@ -245,14 +248,14 @@ class ExportDialog(QDialog):
             form.addRow(title,field)
         for key,title,lo,hi in [('width','宽度 mm',10,1200),('height','高度 mm',10,1200),
                                 ('dpi','DPI',72,1200),('margin','边距 mm',0,100),
-                                ('gap','间距 mm',0,100),('font','笔记字号 pt',5,72)]:
+                                ('gap','间距 mm',0,100),('font','笔记与表格字号 pt',5,72)]:
             field=QSpinBox()
             field.setRange(lo,hi)
             field.setValue(getattr(Options(),key))
             self.fields[key]=field
             form.addRow(title,field)
         for key,title in [('transparent','透明背景（JPG 除外）'),('border','面板边框'),
-                          ('crop','允许裁剪超长笔记'),('placeholders','允许缺失内容占位')]:
+                          ('crop','允许裁剪笔记与表格'),('placeholders','允许缺失内容占位')]:
             self.fields[key]=QCheckBox(title)
             form.addRow(self.fields[key])
         note=QLabel(ui_text('SVG 中放大裁切的图片和超长笔记将局部转为位图。导出前保存笔记原文。'))

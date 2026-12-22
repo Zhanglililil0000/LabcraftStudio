@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget,QLabel,QVBoxLayout
 from .canvas import PlotCanvas
 from .layers import Canvas
 from .guides import Guides
-from .plotting import defaults
+from .plotting import defaults, layer_visible
 
 
 class PlotPanel(PlotCanvas,QWidget):
@@ -16,6 +16,7 @@ class PlotPanel(PlotCanvas,QWidget):
         self.owner=board.host
         self.cfg=deepcopy({**defaults,**data.get('cfg',{})})
         self.layers=deepcopy(data.get('layers',[]))
+        self.folded=set()
         self.index=data.get('index',0)
         self.plots=[]
         self.right_views={}
@@ -26,6 +27,7 @@ class PlotPanel(PlotCanvas,QWidget):
         self.guides.reload()
         self.graph=Canvas(self.owner.tree)
         self.graph.host=self
+        self.owner.magnifier.watch(self.graph)
         self.graph.dropped.connect(lambda paths:board.drop(key,paths))
         self.graph.scene().sigMouseMoved.connect(self.position)
         self.chart_title=QLabel()
@@ -54,7 +56,7 @@ class PlotPanel(PlotCanvas,QWidget):
     def snapshot(self): return self.owner.snapshot()
     def remember(self,*args): self.owner.remember(*args)
     def compared(self):
-        return [self.cat.files[l['id']] for l in self.layers if l['visible'] and l['id'] in self.cat.files]
+        return [self.cat.files[l['id']] for l in self.layers if layer_visible(l) and l['id'] in self.cat.files]
 
 
 def active_field(name):
@@ -104,6 +106,8 @@ class PlotEditor:
         if hasattr(self, 'lower_card'):
             self.lower_card.setVisible(bool(self.mode.value()))
         self.asset_info.setText(ui_message(frame.title.text()+'\n'+frame.spec.get('path','')))
+        if frame.spec['type']=='parameter_table':
+            self.asset_info.setText(ui_message('右键指定 X、Y 和误差列\n勾选参与绘图 · 双击自填 X\n从 ⋯ 刷新数据或导出 CSV'))
         if frame.spec['type']=='image' and hasattr(frame.content,'bounds'):
             bounds=frame.content.bounds
             self.asset_info.setText(ui_message(self.asset_info.text()+f'\n{bounds.width():g} × {bounds.height():g}\n滚轮缩放 · 拖动平移 · 双击适配'))

@@ -10,8 +10,12 @@
 git status --short
 python -m tests.test_voigt
 python -m tests.test_fit
+python -m tests.test_fit_sampling
 python -m tests.test_global_fit
 python -m tests.test_custom_fit
+python -m tests.test_layer_tools
+python -m tests.test_parameter_data
+python -m tests.test_parameters
 python -m tests.test_modalities
 python -m tests.test_snr
 python -m tests.test_workflow
@@ -45,7 +49,7 @@ python -m scripts.bench_workspace
 
 - workspace.py 只处理树和矩形。panels.py 管理活动面板、文档及控件生命周期。plot_panel.py 持有独立的 pyqtgraph 场景，主窗口的编辑器只绑定活动绘图。
 - assets.py 分类和限制路径。image_panel.py、markdown_panel.py 负责视图。asset_moves.py 与 pairs.py 共用文件事务。遇到恢复冲突不要删除 pair.json。
-- workspace_recipe.py 管理 workspace_version 1。不要混同项目版本 2。workspace_export.py 使用物理尺寸排版，沿用 plotting.py 的数值和绘图逻辑。
+- workspace_recipe.py 管理 workspace_version 1 和 2。只有包含参数表或参数图层的方案使用版本 2。不要混同项目版本 2。workspace_export.py 使用物理尺寸排版，沿用 plotting.py 的数值和绘图逻辑。
 
 ## 模块索引
 
@@ -55,10 +59,12 @@ python -m scripts.bench_workspace
 | catalog.py、recycle.py | SQLite、谱文件 UID、移动和项目回收站、方案文件及拟合记录 |
 | browser.py、file_tree.py、metadata.py | 缩略图与预览、文件树、实验信息 |
 | importer.py、spectra.py、processing.py | 数值读取、导入、异常点修复 |
+| layer_tree.py、magnifier.py | 面板内图层分组与显隐、图表和图片的局部放大镜 |
 | layers.py、canvas.py、plotting.py | 图层管理、交互画布与图片导出，残差区域与主图共享 X 轴 |
 | legend.py、guides.py、palettes.py、recipes.py | 图例、辅助线、图内文字、颜色、绘图方案和退出确认 |
 | snr.py | 基线法、信号区与噪声区、直方图和按列保存测量结果 |
 | fit_models.py、models/ | 受版本控制的计算模型、参数定义和 IPF 原件 |
+| parameter_data.py、parameter_table.py、parameter_actions.py | [拟合参数对比](development/Parameter_Comparison_Plan.md)。快照按整体替换，勿原地修改共享行。参数图层 ID 不参与光谱路径映射 |
 | igor.py、global_fit.py | 普通系数表解析、全局数据集关联和共享参数 |
 | custom_fit.py、formula_dialog.py | [自定义公式、参数归档和试算预览](CUSTOM_FITS.md) |
 | fit_panel.py、fit_export.py | 新建、粘贴预览、记录管理、图层和 CSV 导出 |
@@ -68,7 +74,7 @@ python -m scripts.bench_workspace
 - 现行版本见[存储映射](development/P0.md)和[迁移指南](development/MIGRATION.md)。store_view.py 从 JSON 重建查询视图，storage.py 处理格式、指纹与替换，pairs.py 管理文件对，migration.py 仅处理 V1 升级。禁止把内存 SQL 视图或 index.sqlite 当作源数据修改。
 - 单独执行 python -m tests.test_storage 和 python -m tests.test_robustness。有可信的旧源码目录时运行 python -B -m tests.test_transition <V1源码目录>。此测试会导入指定版本的 catalog.py，仅向临时项目写数据。
 - 方案中的 links 存储 UUID，layers.fit 保留 ID 和参数快照。全局拟合在各成员中保存共享定义。缺失成员需人工核对，禁止按路径猜测。
-- 模型运算使用原始采样数据，显示变换仅用于绘图。画布和导出共享曲线计算。残差不参与主图的辅助线及文字面板编号。
+- 原始采样分析使用 data()，画布和图形导出共用 plot_data()。拟合曲线按全局偏好在新 X 上求值，残差使用原始点及独立的 residual_x。残差不参与主图的辅助线及文字面板编号。
 - 未来若变更数据库版本，同步更新版本检查，并测试现有项目备份、迁移、回滚和重开。
 
 ## GitHub 上传前

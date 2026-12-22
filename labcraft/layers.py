@@ -1,5 +1,6 @@
 from .ui_language import ui_message, ui_text
 from .history import editing
+from .layer_tree import LayerTree, LayerFolders
 from .catalog import parse_meta
 import math
 from pathlib import Path
@@ -70,17 +71,7 @@ class Canvas(pg.GraphicsLayoutWidget):
         else: e.ignore()
 
 
-class LayerList(QListWidget):
-    removeRequested=Signal()
-
-    def keyPressEvent(self,event):
-        if event.key()==Qt.Key_Delete:
-            self.removeRequested.emit()
-            return
-        super().keyPressEvent(event)
-
-
-class Layers:
+class Layers(LayerFolders):
     def workspace(self,split,scroll):
         from .panels import Board
         from .plot_panel import PlotPanel
@@ -161,17 +152,21 @@ class Layers:
             btn.clicked.connect(fn)
             actions.addWidget(btn)
             self.layer_tools.append(btn)
-        self.stack=LayerList()
+        self.stack=LayerTree(self)
+        from .theme import ui_icon
+        self.folder_button=QToolButton()
+        self.folder_button.setIcon(ui_icon('folder_plus',16))
+        self.folder_button.setToolTip(ui_text('图层文件夹 · 可多选图层后归组'))
+        self.folder_button.clicked.connect(lambda:self.stack.menu(
+            self.folder_button.mapToGlobal(self.folder_button.rect().bottomLeft())))
+        actions.insertWidget(2,self.folder_button)
         self.stack.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.stack.setTextElideMode(Qt.ElideMiddle)
-        self.stack.setUniformItemSizes(True)
         self.stack.setIconSize(QSize(12,12))
         self.stack.itemDoubleClicked.connect(self.locate_layer)
         self.stack.removeRequested.connect(self.remove_layer)
         self.stack.setMinimumHeight(84)
-        self.stack.setDragDropMode(QAbstractItemView.InternalMove)
-        self.stack.model().rowsMoved.connect(self.reorder)
-        self.stack.currentRowChanged.connect(self.edit_layer)
+        self.stack.currentItemChanged.connect(lambda item,old:self.edit_layer(self.stack.row(item)))
         self.stack.itemChanged.connect(self.visibility)
         box.addWidget(self.stack,1)
         self.editor=QWidget()
@@ -393,6 +388,8 @@ class Layers:
     def locate_layer(self,item):
         i=self.stack.row(item)
         if i<0 or not self.finish_meta(): return
+        if self.layers[i].get('source')=='parameters':
+            return self.board.parameters.open_table(self.layers[i]['set_id'])
         key=self.layers[i]['id']
         node=self.items.get(key)
         if node is None:
@@ -417,6 +414,8 @@ class Layers:
     @editing('添加图层')
     def add_layers(self,keys,name=None):
         if self.active_plot is self.idle_plot and not self.board.target_plot(): return
+        if any(l.get('source')=='parameters' for l in self.layers):
+            return self.warn(ui_text('X 轴不兼容，请另开面板'))
         if len(self.layers)+len(keys)>self.max_layers:
             self.statusBar().showMessage(ui_message(f'图层上限为 {self.max_layers}，可在“编辑 → 首选项”调整。此次未添加。'),6500)
             return
@@ -459,7 +458,7 @@ class Layers:
             self.set_x_display(title,unit,limits)
         if index is None: index=max(0,self.stack.currentRow())
         self.stack.blockSignals(True)
-        self.stack.clear()
+        self.stack.reset_items()
         from collections import Counter
         names=Counter(Path(l['id']).name for l in self.layers)
         for layer in self.layers:
@@ -471,15 +470,20 @@ class Layers:
             elif names[Path(key).name]>1:
                 text+=f"   ·   {Path(key).parent.name or '/'}"
             side='右' if layer.get('side')=='right' else '左'
-            column=f"Y{layer['y']+1}"
+            parameter=layer.get('source')=='parameters'
+            column=ui_text('参数') if parameter else f"Y{layer['y']+1}"
             detail=f"{side}轴 · {column}"
-            if 'fit' not in layer:
+            if 'fit' not in layer and not parameter:
                 text+=f"  ·  {column}"
-            item=QListWidgetItem(QIcon(icon),f"{side}  {text}",self.stack)
-            item.setSizeHint(QSize(1,max(28,self.stack.fontMetrics().height()+10)))
-            item.setToolTip(ui_message(f"{text}\n{key}\n{detail} · 双击定位源光谱"))
-            item.setCheckState(Qt.Checked if layer['visible'] else Qt.Unchecked)
+            item=self.stack.leaf(layer,QIcon(icon),f"{side}  {text}")
+            item.setSizeHint(0,QSize(1,max(28,self.stack.fontMetrics().height()+10)))
+            item.setToolTip(0,ui_message(f"{text}\n{key}\n{detail} · 双击定位源光谱"))
+            if parameter: item.setToolTip(0,text+'\n'+ui_text('双击查看参数表'))
+            item.setCheckState(0,Qt.Checked if layer['visible'] else Qt.Unchecked)
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
+        for folder in self.stack.folders.values():
+            self.stack.style_folder(folder)
+        self.active_plot.folded.intersection_update(self.stack.folders)
         self.stack.setCurrentRow(min(index,len(self.layers)-1))
         self.stack.blockSignals(False)
         self.edit_layer(self.stack.currentRow())
@@ -488,24 +492,6 @@ class Layers:
         if not redraw: return
         if axis_change: self.draw(axis_change=True)
         else: self.draw()
-
-    @editing('图层可见性')
-    def visibility(self,item):
-        self.layers[self.stack.row(item)]['visible']=item.checkState()==Qt.Checked
-        self.draw()
-
-    @editing('图层顺序')
-    def reorder(self,parent,start,end,dest,row):
-        self.layers.insert(row-int(row>start),self.layers.pop(start))
-        self.edit_layer(self.stack.currentRow())
-        self.draw()
-
-    @editing('图层顺序')
-    def shift(self,direction):
-        i=self.stack.currentRow()
-        if i>=0 and 0<=i+direction<len(self.layers):
-            self.layers.insert(i+direction,self.layers.pop(i))
-            self.render_layers(i+direction)
 
     @editing('移除图层')
     def remove_layer(self):
@@ -529,7 +515,11 @@ class Layers:
 
     def edit_layer(self,i):
         self.layer_count.setText(ui_text('图层') + f' {len(self.layers)}')
-        for button,enabled in zip(self.layer_tools,(i>0,0<=i<len(self.layers)-1,i>=0,bool(self.layers))):
+        item=self.stack.currentItem()
+        parent=(item.parent() if item else None) or self.stack.invisibleRootItem()
+        row=parent.indexOfChild(item) if item else -1
+        self.folder_button.setEnabled(bool(self.layers))
+        for button,enabled in zip(self.layer_tools,(row>0,0<=row<parent.childCount()-1,i>=0,bool(self.layers))):
             button.setEnabled(enabled)
         self.editor.setVisible(i>=0)
         fit=i>=0 and self.layers[i].get('output') in ('拟合强度','拟合值') and self.layers[i].get('component') is None
@@ -552,6 +542,13 @@ class Layers:
             self.styleBox.setCurrentIndex(pl.STYLES.index(pl.line_style(layer)))
             self.widthBox.setValue(layer['width'])
             for k,b in self.transform.items(): b.setText(str(layer[k]))
+            if layer.get('source')=='parameters':
+                self.x_conversion.setText(ui_text('参数映射与点样式…'))
+                for j,box in enumerate((self.x,self.y)):
+                    box.setEnabled(False)
+                    box.addItems([layer['mapping']['xkey'],layer['mapping']['ykey']])
+                    box.setCurrentIndex(j)
+                return
             labels=read(self.cat.path(self.cat.files[layer['id']]))[0]
             for k,b in [('x',self.x),('y',self.y)]:
                 b.setEnabled('fit' not in layer)
@@ -579,6 +576,8 @@ class Layers:
         i=self.stack.currentRow()
         if i<0 or not self.finish_meta(): return
         layer=self.layers[i]
+        if layer.get('source')=='parameters':
+            return self.board.parameters.edit_layer(i)
         if not self.cat or layer['id'] not in self.cat.files:
             return self.warn('找不到图层对应的光谱，请刷新项目')
         row=self.cat.files[layer['id']]
@@ -648,11 +647,12 @@ class Layers:
             pix=QPixmap(14,14)
             pix.fill(color)
             self.stack.blockSignals(True)
-            self.stack.item(i).setIcon(QIcon(pix))
+            self.stack.item(i).setIcon(0,QIcon(pix))
             self.stack.blockSignals(False)
             self.update_pen(i)
 
     def update_pen(self,i):
+        if self.layers[i].get('source')=='parameters': return self.draw()
         if i not in self.curve_items: return
         layer=self.layers[i]
         styles=dict(zip(['-','--',':','-.'],[Qt.SolidLine,Qt.DashLine,Qt.DotLine,Qt.DashDotLine]))

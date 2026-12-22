@@ -8,7 +8,8 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QGraphicsLineItem
 import pyqtgraph as pg
 
-from . import plotting as pl
+from . import plotting as pl, parameter_data as pd
+import numpy as np
 from .catalog import parse_meta
 from .legend import POSITIONS, format_label, legend_position
 from .layers import FixedView, frame_plot
@@ -28,14 +29,34 @@ class PlotCanvas:
                 self.statusBar().showMessage(ui_message(text))
                 break
 
-    def data(self,visible=None):
+    def has_visible_layers(self):
+        return any(pl.layer_visible(l) and (pd.parameter(l) or l['id'] in self.cat.files)
+                   for l in self.layers)
+
+    def plot_data(self,visible=None):
+        return self.data(visible,sampling=self.board.host.fit_sampling)
+
+    def data(self,visible=None,*,sampling=(1,2000)):
+        """Return original-point values for analysis unless a display grid is requested."""
+        residual_x={}
+        parameters={}
         paths=[]
         residuals={}
         rows=self.compared()
         from collections import Counter
         names=Counter(r['name'] for r in rows)
         for index,layer in enumerate(self.layers):
-            if not layer['visible'] or layer['id'] not in self.cat.files: continue
+            if not pl.layer_visible(layer): continue
+            if pd.parameter(layer):
+                source=self.board.extra['parameter_sets'][layer['set_id']]
+                mapping=layer['mapping']
+                array,_,_=pd.series(source,mapping)
+                factor=abs(float(self.cfg['scale'])*float(layer['scale']))
+                parameters[len(paths)]=dict(mapping=mapping,error=array[:,2]*factor,rows=array[:,3])
+                if visible is not None: visible.append(index)
+                paths.append((layer['name'],array,layer))
+                continue
+            if layer['id'] not in self.cat.files: continue
             r=self.cat.files[layer['id']]
             m=parse_meta(r['meta'])
             labels,array=read(self.cat.path(r))
@@ -46,19 +67,34 @@ class PlotCanvas:
                 self.statusBar().showMessage(ui_message(f"已跳过 {layer['id']} · {exc}"))
                 continue
             if 'fit' in layer:
-                from .fit_models import derived
+                from .fit_models import check, model_values, plot_grid
                 try:
-                    original=array
-                    array=derived(array,layer['fit'],layer['output'],layer.get('component'))
-                    if layer['output'] in ('拟合强度','拟合值') and layer.get('residual'):
-                        y=layer['y']
-                        residuals[len(paths)]=original[:,y]-array[:,y]
+                    record,output=layer['fit'],layer['output']
+                    check(array,record)
+                    x=array[:,record['x']]
+                    y=array[:,record['y']]
+                    component=layer.get('component')
+                    grid=x if output=='残差' else plot_grid(x,*sampling)
+                    try:
+                        values=model_values(grid,record,output,component)
+                    except ValueError:
+                        if grid is x: raise
+                        # A custom formula can be undefined between measured points.
+                        grid=x
+                        values=model_values(x,record,output,component)
+                        self.statusBar().showMessage(ui_text('加密采样计算失败，已使用原始采样点'),6000)
+                    if output=='残差': values=y-values
+                    if output in ('拟合强度','拟合值') and layer.get('residual'):
+                        raw=values if grid is x else model_values(x,record,output,component)
+                        residual_x[len(paths)]=pl.transform_x(x,layer)
+                        residuals[len(paths)]=y-raw
+                    array=np.column_stack((grid,values))
                 except ValueError as exc:
                     if visible is None: raise
                     self.statusBar().showMessage(ui_message(f"已跳过 {layer['name']} · {exc}"))
                     continue
-                labels=list(labels)
-                labels[layer['y']]=layer['output']
+                layer=dict(layer,x=0,y=1)
+                labels=[labels[record['x']],output]
             column=labels[layer['y']].upper()
             m.setdefault('kind','SFG')
             if m['kind']=='Raman':
@@ -72,7 +108,7 @@ class PlotCanvas:
                         column=labels[layer['y']],side='[R]' if layer.get('side')=='right' else '[L]')
             if visible is not None: visible.append(index)
             paths.append((format_label(self.cfg,values,layer.get('name') or label),array,layer))
-        return pl.CurveData(pl.curves(paths,self.cfg),residuals)
+        return pl.CurveData(pl.curves(paths,self.cfg),residuals,parameters,residual_x)
 
     def align_right(self):
         for plot,view in self.right_views.items():
@@ -180,9 +216,10 @@ class PlotCanvas:
         self.style_title()
         title=self.cfg.get('title','').strip()
         self.chart_title.setText(title)
-        self.chart_title.setVisible(bool(title and self.compared()))
-        if self.mode.value(): self.statusBar().showMessage(ui_message(f'显示 {len(self.compared())} / {len(self.layers)} 个图层'))
-        if not self.compared():
+        count=sum(pl.layer_visible(l) and (pd.parameter(l) or l['id'] in self.cat.files) for l in self.layers)
+        self.chart_title.setVisible(bool(title and count))
+        if self.mode.value(): self.statusBar().showMessage(ui_message(f'显示 {count} / {len(self.layers)} 个图层'))
+        if not count:
             if reuse: self.graph.clear()
             caption=('所有图层已隐藏或缺失' if self.layers else '将左侧光谱拖到这里，或双击文件') if self.cat else '文件  →  新建项目或打开项目'
             self.graph.addLabel(ui_text(caption),color=tokens['plot_empty'],size='14pt').empty_caption=caption
@@ -190,7 +227,7 @@ class PlotCanvas:
         cfg=self.cfg
         try:
             visible=[]
-            data=self.data(visible)
+            data=self.plot_data(visible)
             self.residual_rows,groups,limit=pl.residual_layout(data,cfg)
             if reuse and (not data or len(groups)!=len(old_strips)):
                 reuse=False
@@ -224,6 +261,7 @@ class PlotCanvas:
                     frame_plot(plot)
                     for edge in ('left','right','bottom'):
                         plot.getAxis(edge).setTickFont(tick_font)
+                        if data.parameters: plot.getAxis(edge).enableAutoSIPrefix(False)
                     self.plots.append(plot)
                     plot.right_only=not horizontal and not dual and side=='right'
                     bottom=not vertical or i==len(data)-1
@@ -274,7 +312,6 @@ class PlotCanvas:
                         plot.vb.sigResized.connect(self.align_right)
                         self.align_right()
                         if not pl.limits(cfg,'x'):
-                            import numpy as np
                             xs=[r[1][np.isfinite(r[1])] for r in data]
                             spans=[(x.min(),x.max()) for x in xs if x.size]
                             if spans: plot.setXRange(min(lo for lo,_ in spans),max(hi for _,hi in spans))
@@ -287,7 +324,24 @@ class PlotCanvas:
                         if bounds:=pl.limits(cfg,k): target.setYRange(*bounds,padding=0)
                 style=dict(zip(['-','--',':','-.'],[Qt.SolidLine,Qt.DashLine,Qt.DotLine,Qt.DashDotLine]))
                 label=name+(' [R]' if side=='right' else ' [L]') if dual and 'legend_fields' not in cfg else name
-                curve=pg.PlotDataItem(x,y,name=escape(label) if label else None,pen=pg.mkPen(c,width=lw,style=style[ls]),autoDownsample=True)
+                pen=pg.mkPen(c,width=lw,style=style[ls])
+                opts={}
+                if i in data.parameters:
+                    param=data.parameters[i]
+                    m=param['mapping']
+                    if m['mode']=='points': pen=None
+                    if m['mode']!='line':
+                        opts.update(symbol=m['marker'],symbolSize=m['size'],symbolPen=pg.mkPen(c),
+                                    symbolBrush=pg.mkBrush(c) if m['filled'] else pg.mkBrush(None))
+                    mask=np.isfinite(param['error']) & np.isfinite(y)
+                    if mask.any():
+                        err=param['error'][mask]
+                        span=np.ptp(x) or max(1,abs(x[0]))*.01
+                        bars=pg.ErrorBarItem(x=x[mask],y=y[mask],top=err,bottom=err,
+                                             beam=span*.022,pen=pg.mkPen(c))
+                        (view if dual and side=='right' else plot).addItem(bars)
+                curve=pg.PlotDataItem(x,y,name=escape(label) if label else None,pen=pen,
+                                      autoDownsample=i not in data.parameters,**opts)
                 if dual and side=='right':
                     view.addItem(curve)
                     if plot.legend and label: plot.legend.addItem(curve,escape(label))
@@ -319,7 +373,7 @@ class PlotCanvas:
                 strip.addLine(y=0,pen=pg.mkPen('#78838e',style=Qt.DashLine))
                 for j in indices:
                     name,x,_,c,ls,lw,_=data[j]
-                    item=strip.plot(x,data.residuals[j],pen=pg.mkPen(c,width=lw,style=style[ls]))
+                    item=strip.plot(data.residual_x[j],data.residuals[j],pen=pg.mkPen(c,width=lw,style=style[ls]))
                     item.setToolTip(name)
                     self.residual_items[visible[j]]=item
             self.balance_panels()

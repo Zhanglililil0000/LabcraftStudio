@@ -41,14 +41,14 @@ def prepare(cat,paths):
             try:
                 obj=st.decode(raw)
                 if 'workspace_version' not in obj: continue
-                if (obj['workspace_version']!=1 or obj.get('project')!=cat.uid or
+                if (obj['workspace_version'] not in (1,2) or obj.get('project')!=cat.uid or
                         check(obj['layout'])!=set(obj['panels'])):
                     raise ValueError('未知版本、项目或布局')
                 for spec in obj['panels'].values():
                     if spec['type'] in ('image','markdown'):
                         resolve(cat.root,spec['path'])
                         if kind(spec['path'])!=spec['type']: raise ValueError('素材类型错误')
-                    elif spec['type'] not in ('empty','plot'):
+                    elif spec['type'] not in ('empty','plot','parameter_table'):
                         raise ValueError('面板类型未知')
                 if rewrite(obj['panels'],paths):
                     plans[file.relative_to(cat.root).as_posix()]=dict(

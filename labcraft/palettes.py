@@ -76,10 +76,11 @@ class PaletteDialog(QDialog):
         self.refresh()
 
     def refresh(self):
+        from .plotting import layer_visible
         host = self.parent()
         self.indices = [i for i,layer in enumerate(host.layers)
                         if not self.visible_only.isChecked() or
-                        (layer['visible'] and layer['id'] in host.cat.files)]
+                        (layer_visible(layer) and (layer.get('source')=='parameters' or layer['id'] in host.cat.files))]
         n = len(self.indices)
         self.info.setText(ui_text('色块从左到右对应图层从上到下，共 {} 层').format(n)
                           + (ui_text('（分类色每 10 层循环）') if n>10 else ''))

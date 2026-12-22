@@ -46,6 +46,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.setAcceptDrops(True)
         self.cat = None
         self.start_history()
+        from .magnifier import Magnifier
+        self.magnifier=Magnifier(self)
         tokens = theme_tokens()
         pg.setConfigOptions(background=tokens['plot_bg'],foreground=tokens['plot_fg'],antialias=True)
         self.outer_split=QSplitter(Qt.Vertical)
@@ -274,6 +276,12 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         action(2,'自适应',self.fit,'Home',True)
         action(0,'导出图形',self.output,'Ctrl+E',True)
         self.plot_actions=list(menus[2].actions())[1:]+[tools['导出图形']]
+        lens=menus[2].addAction(ui_text('放大镜'))
+        lens.toggled.connect(self.magnifier.toggle)
+        lens.setCheckable(True)
+        self.magnifier.action=lens
+        action(2,'对比拟合参数…',lambda:self.board.parameters.start())
+        action(2,'绘制参数…',lambda:self.board.parameters.start(plot=True))
         action(2,'工作区布局…',self.board.layout_dialog,'Ctrl+Shift+L',True)
         action(0,'导出工作区',self.export_workspace,'Ctrl+Shift+E',True)
         action(0,'退出',self.close,'Ctrl+Q')
@@ -299,6 +307,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 self.bar.addAction(item)
         group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('新建 Markdown…','note_plus'),('刷新','refresh')])
         group('编辑',[('撤回','undo'),('添加图层','layers_plus')])
+        bind_icon(lens,'magnifier')
+        self.bar.insertAction(tools['添加图层'],lens)
         self.browse_cut=len(self.bar.actions())-1
         group('绘图',[])
         # Keep the File menu and Ctrl+S available when analysis tools are hidden.
@@ -367,6 +377,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             title = (item.text() or '').replace('&', '').rstrip('….').strip()
             shortcut = item.shortcut().toString()
             tip = f"{title} ({shortcut})" if (shortcut and shortcut not in title) else title
+            if item is self.magnifier.action:
+                tip=ui_text('放大镜 · 滚轮调节倍率，缩到最小后再向下滚动退出')
             if tip:
                 item.setToolTip(tip)
                 widget = self.bar.widgetForAction(item)
@@ -463,7 +475,13 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             btn.setIcon(ui_icon(icon_name, 14))
         for item, icon_name in getattr(self, '_themed_icons', ()):
             item.setIcon(ui_icon(icon_name, 16))
+        self.folder_button.setIcon(ui_icon('folder_plus',16))
         folder_icon = ui_icon('folder', 16)
+        self.stack.blockSignals(True)
+        for folder in self.stack.folders.values():
+            folder.setIcon(0,folder_icon)
+            self.stack.style_folder(folder)
+        self.stack.blockSignals(False)
         file_icon = ui_icon('file_chart', 16)
         if self.cat:
             recipes_icon = plot_plans_icon()
@@ -498,7 +516,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.layoutMode.blockSignals(False)
 
     def compared(self):
-        return [self.cat.files[l['id']] for l in self.layers if l['visible'] and l['id'] in self.cat.files]
+        return [self.cat.files[l['id']] for l in self.layers if pl.layer_visible(l) and l['id'] in self.cat.files]
 
     def directory_changed(self,folder):
         if not self.cat: return
@@ -514,12 +532,12 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         finally: dialog.deleteLater()
 
     def output(self):
-        if not self.compared(): return
+        if not self.active_plot.has_visible_layers(): return
         path,fmt=QFileDialog.getSaveFileName(self,ui_text('导出为新文件'),'','PNG (*.png);;SVG (*.svg)')
         if path:
             try:
                 if not path.lower().endswith(('.png','.svg')): path+=('.svg' if 'SVG' in fmt else '.png')
-                pl.export(Path(path),self.data(),self.cfg)
+                pl.export(Path(path),self.plot_data(),self.cfg)
                 self.record_output(Path(path))
             except Exception as exc: self.warn(exc)
 
@@ -661,6 +679,9 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             self.info.setText(ui_text('请选择光谱'))
         for frame in self.board.frames.values():
             panel = frame.content
+            if frame.spec['type']=='parameter_table':
+                panel.reload()
+                frame.title.setText(frame.title.text().split()[0]+'   '+ui_text('参数表格'))
             if hasattr(panel, 'graph'):
                 for i, guide in enumerate(panel.guides.items):
                     row = panel.guides.list.item(i)
@@ -804,6 +825,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         links={key:r['dataset_id'] for key,r in previous[1].items() if 'dataset_id' in r}
         changes=dict(changes)
         for layer in [l for plot in self.board.plots() for l in plot.layers]:
+            if layer.get('source')=='parameters': continue
             key=layer['id']
             if key.startswith('Missing Dataset/'): links[key]=key.split('/')[1]
         for old,new in self.cat.recipe_paths(links).items():
@@ -814,6 +836,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             return
         for plot in self.board.plots():
             for layer in plot.layers:
+                if layer.get('source')=='parameters': continue
                 layer['id']=changes.get(layer['id'],layer['id'])
             plot.layers=[l for l in plot.layers if not l['id'].startswith('.trash/')]
             if plot is not self.active_plot: plot.draw()
@@ -922,6 +945,9 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 menu.addAction(ui_text('在资源管理器中打开'),self.reveal)
                 menu.exec(self.tree.viewport().mapToGlobal(pos))
                 return
+            if self.selected():
+                menu.addAction(ui_text('对比拟合参数…'),lambda:self.board.parameters.start(selected=True))
+                menu.addAction(ui_text('绘制参数…'),lambda:self.board.parameters.start(plot=True,selected=True))
             self.asset_menu(menu,item)
             menu.addAction(ui_text('新建文件夹'),lambda:self.new_folder(parent=self.folder_for(item)))
             menu.addAction(ui_text('在资源管理器中打开'),self.reveal)
@@ -1147,6 +1173,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         app=QApplication.instance()
         if app: app.removeEventFilter(self.board)
         self.timer.stop()
+        self.magnifier.dismiss()
         self.browser.cancel()
         self.browser.pool.waitForDone()
         if self.cat: self.cat.db.close()

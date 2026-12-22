@@ -142,27 +142,47 @@ def check(data, record):
         raise ValueError("原始光谱数据已变化，请核对后另存参数")
 
 
-def derived(data, record, output, component=None):
+MAX_PLOT_POINTS=1_000_000
+
+
+def plot_grid(x,mode,count):
+    """Build X coordinates only. Nonuniform scans retain their acquisition order."""
+    if mode==1 or len(x)<2 or not np.isfinite(x).all(): return x
+    if mode==0:
+        if x[0]==x[-1] or np.any(np.diff(x)*np.sign(x[-1]-x[0])<0):
+            return np.interp(np.linspace(0,len(x)-1,count),np.arange(len(x)),x)
+        return np.linspace(x[0],x[-1],count)
+    n=min(MAX_PLOT_POINTS,len(x)*mode)
+    if n<=len(x): return x
+    return np.interp(np.linspace(0,len(x)-1,n),np.arange(len(x)),x)
+
+
+def model_values(x,record,output,component=None):
     if output not in (*OUTPUTS, "拟合值", "残差"):
         raise ValueError("无法识别拟合输出")
     if output == "残差" and component is not None:
         raise ValueError("只有总谱可以计算残差")
-    check(data, record)
-    x, y = record["x"], record["y"]
     model=restore(record)
     if real_model(model) and output not in ("拟合值","残差"):
         raise ValueError("实数函数仅输出拟合值")
-    z = response(data[:, x], record["values"],component,model,
+    z = response(x, record["values"],component,model,
                  helper=output in ("实部","虚部"),held=record.get("held"))
     if output=="拟合值" and not real_model(model):
         raise ValueError("无法识别拟合输出")
     fitted=z if real_model(model) else abs(z)**2
-    result = data.astype(float, copy=True)
-    result[:, y] = {
+    return {
         "拟合值": lambda: fitted,
         "拟合强度": lambda: fitted,
         "实部": lambda: z.real,
         "虚部": lambda: z.imag,
-        "残差": lambda: data[:, y] - fitted,
+        "残差": lambda: fitted,
     }[output]()
+
+
+def derived(data, record, output, component=None):
+    check(data,record)
+    x,y=record['x'],record['y']
+    fitted=model_values(data[:,x],record,output,component)
+    result=data.astype(float,copy=True)
+    result[:,y]=data[:,y]-fitted if output=='残差' else fitted
     return result

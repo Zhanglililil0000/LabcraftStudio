@@ -59,7 +59,7 @@ with TemporaryDirectory(dir=".") as tmp:
         assert w.layer_details.isHidden()
         assert w.stack.horizontalScrollBarPolicy()==Qt.ScrollBarAlwaysOff
         assert w.stack.textElideMode()==Qt.ElideMiddle
-        assert w.layers[0]["name"] in w.stack.item(0).toolTip()
+        assert w.layers[0]["name"] in w.stack.item(0).toolTip(0)
         w.details_button.click()
         assert not w.layer_details.isHidden() and not w.x.isEnabled()
         w.details_button.click()
@@ -69,7 +69,7 @@ with TemporaryDirectory(dir=".") as tmp:
         assert w.residual_toggle.isHidden()
         w.tree.setCurrentItem(w.items["spec1.csv"])
         w.info_tabs.setCurrentIndex(1)
-        w.stack.itemDoubleClicked.emit(w.stack.item(0))
+        w.stack.itemDoubleClicked.emit(w.stack.item(0),0)
         assert w.meta_rows[0]['id']==key and w.info_tabs.currentIndex()==0
         assert w.mode.value()==1
         panel.component.setCurrentIndex(3)

@@ -121,6 +121,10 @@ class Recipes:
         cfg.pop('step',None)
         cfg['mode']={'堆叠':'叠加','并排':'左右并排'}.get(cfg['mode'],cfg['mode'])
         cfg.setdefault('guides',[])
+        for layer in layers:
+            if (not isinstance(layer.get('layer_folder',''),str)
+                    or type(layer.get('folder_hidden',False)) is not bool):
+                raise ValueError('图层文件夹无效')
         layers=[layer.copy() for layer in layers]
         if 'layers' not in recipe:
             for i,key in enumerate(recipe['ids']):
@@ -128,6 +132,7 @@ class Recipes:
                 layer.update(x=recipe.get('x',0),y=recipe.get('y',1))
                 layers.append(layer)
         for layer in layers:
+            if layer.get('source')=='parameters': continue
             layer['id']=mapping.get(layer['id'],'Missing Dataset/unresolved/'+Path(layer['id']).name)
         return cfg,layers
 
@@ -190,6 +195,10 @@ class Recipes:
             self.statusBar().showMessage(ui_text('请先选择要保存的光谱'),4000)
             return
         path=self.current_recipe
+        if (path and self.board.extended and self.board.saved and
+                self.board.state()['extra'].get('parameter_sets') and
+                not self.board.saved.get('extra',{}).get('parameter_sets')):
+            named=True
         if path and self.board.extended and not self.board.saved:
             named=True
         if path:

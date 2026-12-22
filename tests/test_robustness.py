@@ -401,9 +401,13 @@ with TemporaryDirectory() as tmp:
         app.processEvents()
 
 with patch("labcraft.history.QSettings") as settings:
-    settings.return_value.value.side_effect = [4,-1,0,2000,10001,200000]
+    invalid = {"clean/window":4, "clean/factor":-1, "history/steps":0, "plot/maxLayers":2000,
+               "browse/initialCount":10001, "files/trashLimit":200000,
+               "plot/fitSampling":7, "plot/fitPoints":2000000}
+    settings.return_value.value.side_effect = invalid.get
     history = History()
     history.start_history()
+    assert history.fit_sampling == (5,1000000)
     assert (history.window_size,history.factor,history.steps) == (5,1.01,1)
     assert (history.max_layers,history.thumb_limit,history.bin_limit) == (1000,10000,100000)
 

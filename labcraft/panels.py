@@ -2,7 +2,7 @@
 from .ui_language import ui_message, ui_text
 from copy import deepcopy
 from pathlib import Path
-from PySide6.QtCore import Qt, QEvent, QMimeData, QSize, QTimer
+from PySide6.QtCore import Qt, QEvent, QMimeData, QPoint, QSize, QTimer
 from PySide6.QtGui import QDrag, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication,QDialog,QDialogButtonBox,QFormLayout,
     QFrame,QHBoxLayout,QLabel,QMenu,QMessageBox,QPushButton,QScrollArea,QSpinBox,
@@ -77,6 +77,7 @@ class Frame(QFrame):
                                  ('split_v','向下拆分',lambda:board.divide('vertical')),
                                  ('more','面板操作',self.menu)]:
             b=QToolButton()
+            if icon_name=='more': self.more_button=b
             b.setIcon(ui_icon(icon_name, 14))
             b.setIconSize(QSize(14,14))
             b.setAccessibleName(tip)
@@ -89,7 +90,9 @@ class Frame(QFrame):
         self.content=None
 
     def menu(self):
-        self.board.menu(self.mapToGlobal(self.rect().topLeft()))
+        if not self.board.activate(self.key): return
+        button=self.more_button
+        self.board.menu(button.mapToGlobal(QPoint(0,button.height())))
 
     def contextMenuEvent(self,event):
         self.board.activate(self.key)
@@ -128,6 +131,8 @@ class Board(QScrollArea):
         self.large=None
         self.saved=None
         self.extra={}
+        from .parameter_actions import ParameterActions
+        self.parameters=ParameterActions(self)
         self.splitters=[]
         self.before=None
         self.unlinked=set()
@@ -161,11 +166,16 @@ class Board(QScrollArea):
         if category=='plot':
             from .plot_panel import PlotPanel
             widget=PlotPanel(self,key,spec.get('plot',{}))
+        elif category=='parameter_table':
+            from .parameter_table import ParameterTable
+            widget=ParameterTable(self,key,spec)
         elif category=='empty':
             widget=QWidget()
             box=QVBoxLayout(widget)
             box.addStretch()
             for label,fn in [('＋ 绘图',lambda:self.replace(key,{'type':'plot'})),
+                             ('参数表格',lambda:self.parameters.start(target=key)),
+                             ('绘制参数…',lambda:self.parameters.start(plot=True,target=key)),
                              ('图片 / Markdown',lambda:self.pick(key))]:
                 b=QPushButton(ui_text(label))
                 b.clicked.connect(fn)
@@ -278,7 +288,7 @@ class Board(QScrollArea):
         for i,k in enumerate(ws.keys(self.root),1):
             frame=self.frames[k]
             category=frame.spec['type']
-            title={'plot':ui_text('绘图'),'empty':ui_text('空白')}.get(category,Path(frame.spec.get('path','')).name)
+            title={'plot':ui_text('绘图'),'empty':ui_text('空白'),'parameter_table':ui_text('参数表格')}.get(category,Path(frame.spec.get('path','')).name)
             frame.title.setProperty('userText',category not in ('plot','empty'))
             frame.title.setText(f'{i}   {title}')
             self._style_frame(frame, k==key)
@@ -298,11 +308,12 @@ class Board(QScrollArea):
             for button, icon_name in getattr(frame, '_tool_buttons', ()):
                 button.setIcon(ui_icon(icon_name, 14))
 
-    def change(self,root,active,updates=None):
+    def change(self,root,active,updates=None,*,parameter_sets=None):
         updates=updates or {}
         ids=ws.check(root)
         if not self.flush() or not self.host.finish_meta(): return
         before=self.host.snapshot()
+        if parameter_sets is not None: self.extra['parameter_sets']=parameter_sets
         if self.large: self.maximize(None)
         for k in list(self.frames):
             if k not in ids:
@@ -389,6 +400,8 @@ class Board(QScrollArea):
     def menu(self,pos):
         key=self.active
         menu=QMenu(self)
+        menu.addAction(ui_text('对比拟合参数…'),lambda:self.parameters.start())
+        menu.addAction(ui_text('绘制参数…'),lambda:self.parameters.start(plot=True))
         menu.addAction(ui_text('工作区布局…'),self.layout_dialog)
         menu.addAction(ui_text('向右拆分'),lambda:self.divide('horizontal'))
         menu.addAction(ui_text('向下拆分'),lambda:self.divide('vertical'))
@@ -420,8 +433,13 @@ class Board(QScrollArea):
             elif hasattr(f.content,'view_state'):
                 spec['view']=f.content.view_state()
             panels[k]=spec
+        from .parameter_data import referenced
+        extra=self.extra.copy()
+        used=referenced(panels)
+        if used: extra['parameter_sets']={k:self.extra['parameter_sets'][k] for k in used}
+        else: extra.pop('parameter_sets',None)
         return deepcopy(dict(layout=self.root,panels=panels,active_panel=self.active,
-                             extended=self.extended,extra=self.extra))
+                             extended=self.extended,extra=extra))
 
     def restore_state(self,state=None):
         if state is None:
@@ -429,6 +447,8 @@ class Board(QScrollArea):
             key=root['panel']
             state=dict(layout=root,panels={key:{'type':'plot'}},active_panel=key)
         old=self.frames
+        old_extra=self.extra
+        self.extra=deepcopy(state.get('extra',{}))
         self.frames={}
         try:
             for key,spec in state['panels'].items(): self.add(key,spec)
@@ -437,13 +457,13 @@ class Board(QScrollArea):
                 f.detach()
                 f.deleteLater()
             self.frames=old
+            self.extra=old_extra
             self.prune_documents()
             raise
         for f in old.values(): f.detach()
         self.root=deepcopy(state['layout'])
         self.active=state['active_panel']
         self.extended=state.get('extended',False)
-        self.extra=deepcopy(state.get('extra',{}))
         self.rebuild(discard=True)
 
     def pick(self,key):
@@ -499,7 +519,9 @@ class Board(QScrollArea):
                 raise ValueError('同名文件重新出现，请重新定位确认')
             view=spec.get('view',{})
             if spec['type']=='image':
-                return ImagePanel(path,view)
+                image=ImagePanel(path,view)
+                self.host.magnifier.watch(image)
+                return image
             return MarkdownPanel(self,path,view,preview)
         except UnicodeDecodeError:
             text=QLabel(ui_text('原文不是 UTF-8，以下为只读预览。请在外部确认编码。'))

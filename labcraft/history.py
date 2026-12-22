@@ -1,4 +1,5 @@
 from .ui_language import ui_message, ui_text
+from .fit_models import MAX_PLOT_POINTS
 from copy import deepcopy
 from functools import wraps
 import uuid
@@ -7,7 +8,7 @@ import os
 
 from PySide6.QtCore import QSettings, QFile
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QSpinBox, QDoubleSpinBox,
-                               QTabWidget, QVBoxLayout, QWidget, QLabel)
+                               QTabWidget, QVBoxLayout, QWidget, QLabel, QComboBox)
 
 
 def editing(label):
@@ -46,6 +47,8 @@ class History:
         self.factor=setting('clean/factor',3.,1.01,100000.)
         self.steps=setting('history/steps',10,1,1000)
         self.max_layers=setting('plot/maxLayers',10,1,1000)
+        mode=setting('plot/fitSampling',5,-1,11)
+        self.fit_sampling=(mode if mode in (0,1,2,5,10) else 5,setting('plot/fitPoints',2000,2,MAX_PLOT_POINTS))
         self.thumb_limit=setting('browse/initialCount',14,1,10000)
         self.bin_limit=setting('files/trashLimit',100,1,100000)
         self.history=[]
@@ -75,6 +78,23 @@ class History:
             help_text=QLabel(tip)
             help_text.setWordWrap(True)
             form.addRow(help_text)
+            if title=='绘图':
+                sampling=QComboBox()
+                sampling.setObjectName('fitSampling')
+                for mode,text in [(1,'原始采样点'),(2,'2 倍采样'),(5,'5 倍采样（默认）'),(10,'10 倍采样'),(0,'自定义点数')]:
+                    sampling.addItem(ui_text(text),mode)
+                sampling.setCurrentIndex(sampling.findData(self.fit_sampling[0]))
+                points=QSpinBox()
+                points.setObjectName('fitPoints')
+                points.setRange(2,MAX_PLOT_POINTS)
+                points.setValue(self.fit_sampling[1])
+                points.setEnabled(sampling.currentData()==0)
+                sampling.currentIndexChanged.connect(lambda:points.setEnabled(sampling.currentData()==0))
+                form.addRow(ui_text('拟合曲线采样密度'),sampling)
+                form.addRow(ui_text('点数（含两端）'),points)
+                note=QLabel(ui_text('用于拟合曲线和图形导出，最多生成 100 万点。残差始终使用原始采样点。'))
+                note.setWordWrap(True)
+                form.addRow(note)
             tabs.addTab(page,ui_message(title))
         page=QWidget()
         form=QFormLayout(page)
@@ -95,7 +115,11 @@ class History:
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
-        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(lambda:[v.setValue(d) for v,d in zip(values,[100,10,14,10,11,3])])
+        def reset():
+            for v,d in zip(values,[100,10,14,10,11,3]): v.setValue(d)
+            sampling.setCurrentIndex(sampling.findData(5))
+            points.setValue(2000)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(reset)
         layout.addWidget(buttons)
         if dialog.exec():
             limit,steps,thumbs,layers,size,factor=[f.value() for f in values]
@@ -109,6 +133,13 @@ class History:
             self.settings.setValue('files/trashLimit',self.bin_limit)
             self.settings.setValue('history/steps',self.steps)
             self.settings.setValue('plot/maxLayers',self.max_layers)
+            previous=self.fit_sampling
+            self.fit_sampling=(sampling.currentData(),points.value())
+            self.settings.setValue('plot/fitSampling',self.fit_sampling[0])
+            self.settings.setValue('plot/fitPoints',self.fit_sampling[1])
+            if self.cat and self.fit_sampling!=previous:
+                for panel in self.board.plots():
+                    if any('fit' in layer for layer in panel.layers): panel.draw()
             if self.thumb_limit!=thumbs:
                 self.thumb_limit=thumbs
                 self.settings.setValue('browse/initialCount',thumbs)

@@ -6,6 +6,10 @@ from matplotlib.figure import Figure
 
 FONT_DEFAULTS=dict(title=14,axis=10,ticks=10,legend=10,guide=10)
 
+def layer_visible(layer):
+    return layer['visible'] and not layer.get('folder_hidden',False)
+
+
 def fonts(cfg):
     return {**FONT_DEFAULTS,**cfg.get('fonts',{})}
 
@@ -64,11 +68,14 @@ def curves(paths,cfg):
 def shared_bounds(data,cfg,vertical):
     # Resolve the shared scale once for both the canvas and export.
     spans=[]
-    for row in data:
+    for i,row in enumerate(data):
         key='x' if vertical else ('y2' if row[-1]=='right' else 'y')
         bounds=limits(cfg,key)
         if not bounds:
             values=row[1 if vertical else 2]
+            if not vertical and i in getattr(data,'parameters',{}):
+                err=data.parameters[i]['error']
+                values=np.concatenate((values,values+err,values-err))
             valid=values[np.isfinite(values)]
             if not valid.size: continue
             lo,hi=float(valid.min()),float(valid.max())
@@ -85,9 +92,11 @@ def common_label(data,cfg):
 
 class CurveData(list):
     """Main curves plus raw residuals indexed by visible curve position."""
-    def __init__(self,curves,residuals):
+    def __init__(self,curves,residuals,parameters=None,residual_x=None):
         super().__init__(curves)
         self.residuals=residuals
+        self.residual_x=residual_x or {i:self[i][1] for i in residuals}
+        self.parameters=parameters or {}
 
 
 def residual_layout(data,cfg):
@@ -96,7 +105,7 @@ def residual_layout(data,cfg):
     peak=0.
     bounds=limits(cfg,'x')
     for i,y in residuals.items():
-        x=data[i][1]
+        x=data.residual_x[i]
         mask=np.isfinite(y)&np.isfinite(x)
         if bounds:
             mask &= (x>=min(bounds)) & (x<=max(bounds))
@@ -153,7 +162,7 @@ def render(path,data,cfg,n):
             strip.axhline(0,color='#78838e',ls='--',lw=.75)
             for j in indices:
                 _,x,_,color,style,width,_=data[j]
-                strip.plot(x,data.residuals[j],style,color=color,lw=width)
+                strip.plot(data.residual_x[j],data.residuals[j],style,color=color,lw=width)
     else:
         axes=fig.subplots(n if vertical else 1,1 if vertical else n,sharex=vertical,
                           sharey=horizontal,squeeze=False).ravel()
@@ -188,10 +197,22 @@ def render(path,data,cfg,n):
             divider.set_color('#243c50')
             divider.set_zorder(10)
         shown=[]
-        for name,x,y,c,style,width,side in group:
+        for j,(name,x,y,c,style,width,side) in enumerate(group):
             target=right if side=='right' else ax
             label=name+(' [R]' if side=='right' else ' [L]') if len(sides)>1 and 'legend_fields' not in cfg else name
-            handle,=target.plot(x,y,style,lw=float(width),color=c,label=label)
+            param=getattr(data,'parameters',{}).get(i+j*n)
+            if param:
+                m=param['mapping']
+                marker={'t1':'^','t':'v','d':'D'}.get(m['marker'],m['marker'])
+                handle,=target.plot(x,y,linestyle=style if m['mode']!='points' else 'none',
+                    marker=marker if m['mode']!='line' else None,ms=m['size']*.75,
+                    markerfacecolor=c if m['filled'] else 'none',lw=float(width),color=c,label=label)
+                mask=np.isfinite(param['error']) & np.isfinite(y)
+                if mask.any():
+                    target.errorbar(x[mask],y[mask],yerr=param['error'][mask],fmt='none',
+                                    color=c,capsize=3,elinewidth=1)
+            else:
+                handle,=target.plot(x,y,style,lw=float(width),color=c,label=label)
             if name: shown.append((handle,label))
         header=cfg.get('legend_header','').strip()
         if (shown or header) and cfg.get('legend_show',True):

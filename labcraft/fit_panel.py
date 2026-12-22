@@ -503,6 +503,7 @@ class FitPanel(QWidget):
         self.more.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.more.setToolTip(ui_text("重命名或删除拟合结果"))
         menu = QMenu(self.more)
+        menu.addAction(ui_text("对比拟合参数…"),lambda:host.board.parameters.start(record=self.records.currentData()))
         menu.addAction(ui_text("重命名…"),lambda:self.manage(False))
         menu.addAction(ui_text("删除拟合结果…"),lambda:self.manage(True))
         self.more.setMenu(menu)
@@ -721,6 +722,8 @@ class FitPanel(QWidget):
         w = self.host
         record = self.records.currentData()
         if not record or record["model"]==cf.ARCHIVE: return
+        if any(l.get('source')=='parameters' for l in w.layers):
+            return w.warn(ui_text('X 轴不兼容，请另开面板'))
         if len(w.layers) >= w.max_layers:
             return w.warn("已达到图层上限")
         output = self.output.currentData()

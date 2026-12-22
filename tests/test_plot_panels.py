@@ -1,8 +1,9 @@
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QMimeData,QSettings,Qt,QPointF
+from PySide6.QtCore import QMimeData,QSettings,Qt,QPoint,QPointF
 from PySide6.QtGui import QDropEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication,QFileDialog
 from labcraft.panels import PANEL_MIME
 from labcraft.window import Window
@@ -53,10 +54,20 @@ def check_drop(w,root):
         board.open_asset('note.md')
         box.return_value.deleteLater.assert_called_once()
 
+def check_menu(board,key):
+    QApplication.processEvents()
+    button=board.frames[key].more_button
+    with patch.object(board,'menu') as menu:
+        QTest.mouseClick(button,Qt.LeftButton)
+        menu.assert_called_once_with(button.mapToGlobal(button.rect().bottomLeft())+QPoint(0,1))
+    assert board.active==key
+
+
 def check(w,root):
     check_drop(w,root)
     board=w.board
     a=board.active
+    check_menu(board,a)
     first=w.graph
     board.divide('horizontal')
     b=board.active
@@ -65,6 +76,8 @@ def check(w,root):
     w.layers[0]['color']='#ff0000'
     w.guides.add('x')
     assert first is not w.graph
+    check_menu(board,a)
+    check_menu(board,b)
     board.activate(a)
     assert w.graph is first and w.cfg['title']=='' and not w.cfg.get('guides')
     assert w.layers[0]['color']!='#ff0000'

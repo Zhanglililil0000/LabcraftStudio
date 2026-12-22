@@ -243,6 +243,9 @@ ICON_PATHS = {
         '<path d="M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13" fill="{fill}" fill-opacity="0.14"/>'
         '<path d="M4 7h16M9 7V4h6v3M10 11v6M14 11v6"/>'
     ),
+    "magnifier": (
+        '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5M7 10h6M10 7v6"/>'
+    ),
     "search": (
         '<circle cx="11" cy="11" r="6.5" fill="{fill}" fill-opacity="0.14"/>'
         '<path d="m16 16 4.2 4.2"/>'
@@ -906,10 +909,10 @@ QListWidget#galleryList::item:selected {{
 #layerPanel QLabel {{
     padding: 1px;
 }}
-#layerPanel QListWidget {{
+#layerPanel QTreeWidget {{
     padding: 2px;
 }}
-#layerPanel QListWidget::item {{
+#layerPanel QTreeWidget::item {{
     padding: 2px 4px;
 }}
 #layerPanel QLineEdit {{
