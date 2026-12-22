@@ -273,6 +273,11 @@ def configure_language(app):
 
 def add_language_menu(window, app):
     menu = window.menuBar().addMenu("语言 / Language")
+    # Keep both Python wrappers alive with the window. In some PySide6 builds
+    # destroying a temporary wrapper returned by menuBar().actions() destroys
+    # the QMenu, so menuBar().actions()[-1].menu() would become invalid.
+    window._language_menu = menu
+    window._language_action = menu.menuAction()
     group = QActionGroup(menu)
 
     def checked(code):
