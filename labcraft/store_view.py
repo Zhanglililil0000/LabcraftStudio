@@ -77,7 +77,7 @@ class Store:
             raise ValueError('项目版本不支持')
         self.ensure_recipes()
         self.db = None
-        self.scan(initial=create is not None)
+        self.scan()
 
     def edit(self, info):
         with st.lock(self.control):
@@ -150,6 +150,14 @@ class Store:
         self.raw.update(written)
         self.docs.update(pending)
 
+    def save_preview_range(self,key,uid,ranges):
+        with st.lock(self.control):
+            doc=self.docs.get(key)
+            if not doc or doc['dataset_id']!=uid or not (self.root/key).is_file():
+                raise ValueError('光谱已变化，请刷新')
+            updated=dict(doc,preview_range=ranges,identity=dict(doc['identity'],modified=st.now()))
+            self.publish({key:st.validate(updated)})
+
     def process(self,key,old,new,operation):
         from .processing import replace
         path = st.checked(self.root,self.root/key)
@@ -166,11 +174,13 @@ class Store:
                 raise
     def register(self,path,source=None):
         obj=st.dataset(st.checked(self.root,path))
+        if obj['data_integrity']['numeric'] is None:
+            raise ValueError('无法读取光谱，至少需要两列有效数值，已跳过')
         if source:
             obj['identity']['imported_from']=source.name
         st.atomic(st.side(path),obj)
 
-    def scan(self,initial=False):
+    def scan(self):
         from .pairs import recover
         from .assets import FORMATS, kind
         assets={}
@@ -216,6 +226,16 @@ class Store:
                     if not hidden:
                         files[key]=dict(id=key,name=name,meta='{}')
             docs,raws,missing={},{},{}
+            orphans={}
+            for orphan in sides-candidates.keys():
+                try:
+                    fingerprint=st.decode(st.checked(self.root,orphan).read_bytes())['data_integrity']['sha256']
+                    if not isinstance(fingerprint,str):
+                        raise ValueError('伴随文件指纹无效')
+                    orphans[orphan]=fingerprint
+                except Exception as exc:
+                    errors.append(f'{orphan} · {exc}')
+            fingerprints=set(orphans.values())
             for side,keys in candidates.items():
                 key=keys[0]
                 try:
@@ -224,11 +244,15 @@ class Store:
                     path=st.checked(self.root,self.root/key)
                     st.checked(self.root,side)
                     if not side.exists():
-                        if initial and not key.startswith('.trash/'):
-                            self.register(path)
-                        else:
-                            missing[key]=st.integrity(path,{})['sha256']
-                            raise ValueError('缺少伴随文件，未自动关联')
+                        if key not in files:
+                            raise ValueError('回收站缺少伴随文件')
+                        # An externally moved spectrum may still have its original identity.
+                        if fingerprints:
+                            fingerprint=st.digest(path.read_bytes())
+                            if fingerprint in fingerprints:
+                                missing[key]=fingerprint
+                                raise ValueError('可能为外部移动，请配对原伴随文件或解决数据身份冲突')
+                        self.register(path)
                     data=side.read_bytes()
                     if key in files: stamps[key]+=(st.digest(data),)
                     obj=st.validate(st.decode(data))
@@ -241,13 +265,10 @@ class Store:
                 errors.append('重复 UUID '+str(keys))
                 for key in keys:
                     docs.pop(key,None)
-            for orphan in sides-candidates.keys():
-                try:
-                    fingerprint=st.decode(st.checked(self.root,orphan).read_bytes())['data_integrity']['sha256']
-                    matches=[k for k,v in missing.items() if v==fingerprint]
-                    errors.append(f'孤立伴随文件 {orphan}，候选 {matches}')
-                except Exception as exc:
-                    errors.append(str(exc))
+            for orphan,fingerprint in orphans.items():
+                matches=[k for k,v in missing.items() if v==fingerprint]
+                errors.append(f'孤立伴随文件 {orphan}，候选 {matches}')
+            files={k:v for k,v in files.items() if k in docs}
             groups={}
             for key,obj in docs.items():
                 if key in files:
@@ -273,6 +294,7 @@ class Store:
             if self.db is not None:
                 self.db.close()
             self.db,self.docs,self.raw=db,docs,raws
+            self.unpaired=list(missing)
             self.assets=assets
             self.dirs,self.files,self.stamps,self.errors=dirs,files,stamps,errors
             self.project,self.project_raw=project,raw

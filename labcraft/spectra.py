@@ -44,9 +44,10 @@ class Bus(QObject):
     ready=Signal(int,int,QImage,str)
 
 class Thumb(QRunnable):
-    def __init__(self,bus,generation,index,path):
+    def __init__(self,bus,generation,index,path,ranges=None):
         super().__init__()
         self.args=bus,generation,index,path
+        self.ranges=ranges or {}
         self.tokens=theme_tokens().copy()
 
     def run(self):
@@ -59,11 +60,15 @@ class Thumb(QRunnable):
             a=read(path)[1][:,:2]
             a=a[np.isfinite(a).all(axis=1)]
             if not len(a): raise ValueError('没有有效数据点')
-            a=(a-a.min(axis=0))/np.maximum(np.ptp(a,axis=0),1e-30)
+            low,high=a.min(axis=0),a.max(axis=0)
+            for column,axis in enumerate(('x','y')):
+                if axis in self.ranges: low[column],high[column]=self.ranges[axis]
+            a=(a-low)/np.maximum(high-low,1e-30)
             points=QPolygonF([QPointF(10+300*x,168-155*y) for x,y in a[::max(1,len(a)//1200)]])
             painter=QPainter(image)
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(QPen(QColor(tokens['accent_text'] if tokens['is_dark'] else '#004990'),2))
+            painter.setClipRect(9,12,302,157)
             painter.drawPolyline(points)
             painter.end()
         except Exception as exc: error=str(exc)

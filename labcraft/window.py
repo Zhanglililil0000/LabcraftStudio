@@ -148,7 +148,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         head.addWidget(self.add_field)
         panel.addLayout(head)
         self.fields={}
-        self.basic=('kind','pol','sample')
+        self.basic=('kind','sample')
         self.field_actions={}
         self.meta_rows=[]
         self.pending_meta={}
@@ -176,9 +176,9 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 box.setInsertPolicy(QComboBox.NoInsert)
                 editor=box.lineEdit()
                 if key=='kind':
-                    editor.setReadOnly(True)
+                    box.setCompleter(None)
                     box.setProperty('localizedChoices',True)
-                    for choice in ('SFG','SHG','Raman','IR-AS','time-dependent','其他'):
+                    for choice in ('SFG','SHG','Raman','IR-AS','time-dependent','UV-VIS','NMR','FTIR','XPS','XRD','PL','其他'):
                         box.addItem(ui_text(choice),choice)
                     box.activated.connect(self.change_kind)
                 else:
@@ -186,7 +186,10 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
             else:
                 box=editor=QLineEdit()
             editor.setPlaceholderText(ui_text(hint))
-            editor.textEdited.connect(lambda _,k=key:self.queue_meta(k))
+            if key=='kind':
+                editor.textEdited.connect(self.change_kind)
+            else:
+                editor.textEdited.connect(lambda _,k=key:self.queue_meta(k))
             editor.editingFinished.connect(self.flush_meta)
             if key=='rate':
                 editor.editingFinished.connect(self.collapse_empty_rate)
@@ -239,7 +242,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         action(0,'导入数据',self.import_files,'Ctrl+I',True)
         action(0,'导入文件夹',self.import_dir,'Ctrl+Shift+I')
         action(0,'导入素材…',lambda:self.add_assets())
-        action(0,'新建 Markdown…',lambda:self.add_assets(markdown=True))
+        action(0,'新建 Markdown…',lambda:self.add_assets(markdown=True),tool=True)
         action(0,'项目属性',self.project_info,'Ctrl+Alt+P')
         action(0,'刷新',self.rescan,'F5',True)
         action(0,'导出完整数据文件对',self.export_pair)
@@ -294,10 +297,14 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 item=tools[name] if name in tools else self.undo_action
                 bind_icon(item, icon_name)
                 self.bar.addAction(item)
-        group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('刷新','refresh')])
+        group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('新建 Markdown…','note_plus'),('刷新','refresh')])
         group('编辑',[('撤回','undo'),('添加图层','layers_plus')])
         self.browse_cut=len(self.bar.actions())-1
         group('绘图',[])
+        # Keep the File menu and Ctrl+S available when analysis tools are hidden.
+        save_tool=self.bar.addAction(ui_text('保存绘图方案'))
+        save_tool.triggered.connect(self.save)
+        bind_icon(save_tool,'save')
         bind_icon(tools['工作区布局…'], 'layout_grid')
         self.bar.addAction(tools['工作区布局…'])
         self.bar.addWidget(self.layoutMode)
@@ -337,6 +344,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         self.tree.currentItemChanged.connect(self.preview_current)
         self.analysis_tools=self.bar.actions()[self.browse_cut:]
         self.analysis_tools.remove(tools["添加图层"])
+        self.analysis_tools.remove(tools["绘图范围"])
         self.layer_button=self.bar.widgetForAction(tools["添加图层"])
         corner = QWidget(self.menuBar())
         corner.setFixedSize(84, 26)
@@ -540,8 +548,8 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         from .pairs import independent_copy
         if not self.cat or not self.finish_meta(): return
         cat=self.cat
-        keys=[k for group in cat.conflicts.values() for k in group if k in cat.files]
-        keys.extend(k for k in cat.files if not st.side(cat.root/k).exists())
+        keys=[k for group in cat.conflicts.values() for k in group if not k.startswith('.trash/')]
+        keys.extend(cat.unpaired)
         if not keys: return self.check_storage()
         key,ok=QInputDialog.getItem(self,ui_text('解决冲突'),ui_text('指定为独立副本或新导入（仅缺失伴随文件时）。取消可暂缓。'),keys,0,False)
         if not ok: return
@@ -786,8 +794,13 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         selected={changes.get(r['id'],r['id']) for r in self.selected()}
         expanded={p for p,node in self.nodes.items() if node.isExpanded()}
         previous=self.cat.dirs,self.cat.files,self.cat.stamps
+        previous_errors=list(map(str,self.cat.errors))
         try: self.cat.scan()
-        except Exception as exc: return self.warn(exc)
+        except Exception as exc:
+            self.warn(exc)
+            return False
+        if previous_errors!=list(map(str,self.cat.errors)):
+            force=True
         links={key:r['dataset_id'] for key,r in previous[1].items() if 'dataset_id' in r}
         changes=dict(changes)
         for layer in [l for plot in self.board.plots() for l in plot.layers]:

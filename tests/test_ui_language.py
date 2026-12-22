@@ -42,7 +42,8 @@ class LanguageTests(unittest.TestCase):
         def check(window, project):
             ui.add_language_menu(window, app)
             window.layoutMode.setCurrentIndex(1)
-            window.fields["kind"][0].setCurrentIndex(5)
+            kind = window.fields["kind"][0]
+            kind.setCurrentIndex(kind.findData("其他"))
             window.axes["title"].setText("未保存 Mirror")
             snapshot = deepcopy((window.cfg, window.layers))
             graph = window.graph

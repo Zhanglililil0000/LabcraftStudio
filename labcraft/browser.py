@@ -150,11 +150,14 @@ class Browser(QWidget):
             item.setPen(pg.mkPen(palette[i % len(palette)], width=1.5))
         self.translate_more()
         if refresh_thumbnails and (self.pages.currentWidget() is self.gallery or self.back.isVisible()):
-            self.cancel()
-            # Existing items stay in place. Only their images are replaced by
-            # workers; stale results are discarded by the generation check.
-            for i, (_, path) in enumerate(self.entries[:self.gallery.count() - int(self.more is not None)]):
-                self.pool.start(Thumb(self.bus, self.generation, i, path))
+            self.reload_thumbnails()
+
+    def reload_thumbnails(self):
+        self.cancel()
+        # Existing items stay in place. Ignore stale worker results.
+        count=self.gallery.count()-int(self.more is not None)
+        for i,(key,path) in enumerate(self.entries[:count]):
+            self.start_thumb(i,key,path)
 
     def cancel(self):
         self.generation+=1
@@ -294,6 +297,10 @@ class Browser(QWidget):
             self.more.setFlags(Qt.ItemIsEnabled)
         self.update_title()
 
+    def start_thumb(self,i,key,path):
+        ranges=self.host.cat.docs.get(key,{}).get('preview_range',{})
+        self.pool.start(Thumb(self.bus,self.generation,i,path,ranges))
+
     def append_entries(self,end):
         for i in range(self.gallery.count(),end):
             key,path=self.entries[i]
@@ -303,7 +310,7 @@ class Browser(QWidget):
             item.setSizeHint(self.gallery.gridSize())
             item.setData(Qt.UserRole,key)
             item.setToolTip(key)
-            self.pool.start(Thumb(self.bus,self.generation,i,path))
+            self.start_thumb(i,key,path)
 
     def file(self,path,name,from_gallery=False):
         self.back.setVisible(from_gallery)
@@ -326,6 +333,10 @@ class Browser(QWidget):
                 c=palette[(i-1)%4]
                 self.plot.plot(a[:,0],a[:,i],pen=pg.mkPen(c,width=1.5),autoDownsample=True)
             self.plot.autoRange()
+            key=path.relative_to(self.host.cat.root).as_posix()
+            ranges=self.host.cat.docs.get(key,{}).get('preview_range',{})
+            if 'x' in ranges: self.plot.setXRange(*ranges['x'],padding=0)
+            if 'y' in ranges: self.plot.setYRange(*ranges['y'],padding=0)
             self.model.load(labels,a)
             self.pages.setCurrentWidget(self.details)
             if len(labels)>9: self.title.setText(self.title.text()+ui_text(' · 曲线预览前 8 个 Y 列'))
@@ -335,6 +346,44 @@ class Browser(QWidget):
 
 
 class Browsing:
+    def edit_preview_range(self):
+        from . import plotting as pl
+        rows=self.selected()
+        if len(rows)!=1:
+            self.statusBar().showMessage(ui_text('请先选择一张光谱'),4000)
+            return
+        if not self.finish_meta(): return
+        cat=self.cat
+        key=rows[0]['id']
+        doc=cat.docs[key]
+        def save():
+            ranges={}
+            try:
+                for axis,pair in fields.items():
+                    values=[box.text().strip() for box in pair]
+                    if any(values):
+                        ranges[axis]=list(pl.limits({axis+'r':','.join(values)},axis))
+            except ValueError:
+                error.setText(ui_text('请填写递增的数字上下限，或同时留空'))
+                return
+            try:
+                cat.save_preview_range(key,doc['dataset_id'],ranges)
+            except Exception as exc:
+                self.warn(exc)
+                return
+            dialog.accept()
+            browser=self.browser
+            if browser.pages.currentWidget() is browser.gallery or browser.back.isVisible():
+                browser.reload_thumbnails()
+            if browser.pages.currentWidget() is browser.details and self.tree.currentItem() is self.items.get(key):
+                browser.file(cat.root/key,key,browser.back.isVisible())
+        dialog,fields,error=self.make_range_dialog('浏览绘图范围',[('x','X 轴'),('y','Y 轴')],save)
+        for axis,limits in doc.get('preview_range',{}).items():
+            for box,value in zip(fields[axis],limits): box.setText(str(value))
+        error.setText(ui_text('仅用于此光谱的预览和缩略图，整对留空自动调整'))
+        try: dialog.exec()
+        finally: dialog.deleteLater()
+
     def project_controls(self,nav):
         self.start_buttons=QWidget()
         row=QHBoxLayout(self.start_buttons)

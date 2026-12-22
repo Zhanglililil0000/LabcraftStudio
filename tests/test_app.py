@@ -243,6 +243,9 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert w.form.isRowVisible(w.fields['conditions'][0])
     for key,value in dict(sample='ACN',date='2026-12-14',conditions='pH 7').items():
         QTest.keyClicks(w.fields[key][1],value)
+    kind=w.fields['kind'][0]
+    kind.setCurrentIndex(0)
+    kind.activated.emit(0)
     pol=w.fields['pol'][0]
     pol.setCurrentIndex(1)
     pol.activated.emit(1)
@@ -691,7 +694,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert browser.pages.currentWidget()==gallery and not w.layers
     assert w.meta_rows[0]['id']=='Gallery/spectrum_0.csv'
     assert w.info.text()=='spectrum_0.csv'
-    assert all(w.form.isRowVisible(w.fields[k][0]) for k in ('pol','sample'))
+    assert w.form.isRowVisible(w.fields['sample'][0]) and not w.form.isRowVisible(w.fields['pol'][0])
     QTest.keyClicks(w.fields['sample'][1],'Water')
     mouse(gallery.item(1))
     assert w.fields['sample'][1].text()==''

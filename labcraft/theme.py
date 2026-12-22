@@ -197,6 +197,12 @@ ICON_PATHS = {
         '<rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/>'
         '<rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="{fill}" fill-opacity="0.18"/>'
     ),
+    "save": (
+        '<path d="M4 4h13l3 3v13H4Z M8 4v6h8V4 M8 20v-6h8v6"/>'
+    ),
+    "note_plus": (
+        '<path d="M14 21H5V3h10l4 4v5M14 3v5h5M8 12h5M15 17h7M18.5 13.5v7"/>'
+    ),
     "axis_range": (
         '<path d="M4 20V4M4 20h16"/>'
         '<path d="m8 12 3-3 3 4 4-6"/>'

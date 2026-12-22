@@ -23,7 +23,11 @@ with TemporaryDirectory(dir=Path.cwd()) as tmp:
         assert w.open(root,{'name':'Raman'})
         w.tree.setCurrentItem(w.items[path.name])
         kind=w.fields['kind'][0]
-        assert kind.currentText()=='SFG'
+        assert kind.currentText()=='' and w.fields['pol'][0].isHidden()
+        assert all(kind.findData(t)>=0 for t in ('UV-VIS','NMR'))
+        kind.setCurrentIndex(0)
+        kind.activated.emit(0)
+        assert not w.fields['pol'][0].isHidden()
         rate=w.fields['rate'][1]
         assert rate.isHidden()
         w.field_actions['rate'][0].trigger()

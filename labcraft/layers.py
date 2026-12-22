@@ -90,29 +90,8 @@ class Layers:
         self.idle_plot.hide()
         self.board.add(self.board.active,{'type':'plot'})
         self.active_plot=self.board.plots()[0]
-        self.range_dialog=QDialog(self)
-        self.range_dialog.setWindowTitle(ui_text('绘图范围'))
-        self.range_dialog.setMinimumWidth(410)
-        grid=QGridLayout(self.range_dialog)
-        self.ranges={}
-        for col,title in enumerate(['坐标轴','下限','上限']): grid.addWidget(QLabel(ui_text(title)),0,col)
-        for row,(key,title) in enumerate([('x','X 轴'),('y','左 Y 轴'),('y2','右 Y 轴')],1):
-            grid.addWidget(QLabel(ui_text(title)),row,0)
-            self.ranges[key]=[]
-            for col in [1,2]:
-                field=QLineEdit()
-                field.setPlaceholderText(ui_text('自动'))
-                self.ranges[key].append(field)
-                grid.addWidget(field,row,col)
-        self.range_error=QLabel()
-        grid.addWidget(self.range_error,4,0,1,3)
-        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.Reset)
-        buttons.button(QDialogButtonBox.Reset).setProperty('fixedCaption','全部自动')
-        buttons.button(QDialogButtonBox.Reset).setText(ui_text('全部自动'))
-        buttons.button(QDialogButtonBox.Reset).clicked.connect(lambda:[b.clear() for pair in self.ranges.values() for b in pair])
-        buttons.accepted.connect(self.set_ranges)
-        buttons.rejected.connect(self.range_dialog.reject)
-        grid.addWidget(buttons,5,0,1,3)
+        self.range_dialog,self.ranges,self.range_error=self.make_range_dialog(
+            '绘图范围',[('x','X 轴'),('y','左 Y 轴'),('y2','右 Y 轴')],self.set_ranges)
         from .browser import Browser
         self.center=QStackedWidget()
         self.browser=Browser(self)
@@ -340,6 +319,32 @@ class Layers:
         finally:
             dialog.deleteLater()
 
+    def make_range_dialog(self,title,axes,accept):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(ui_text(title))
+        dialog.setMinimumWidth(410)
+        grid=QGridLayout(dialog)
+        fields={}
+        for col,title in enumerate(['坐标轴','下限','上限']): grid.addWidget(QLabel(ui_text(title)),0,col)
+        for row,(key,title) in enumerate(axes,1):
+            grid.addWidget(QLabel(ui_text(title)),row,0)
+            fields[key]=[]
+            for col in [1,2]:
+                field=QLineEdit()
+                field.setPlaceholderText(ui_text('自动'))
+                fields[key].append(field)
+                grid.addWidget(field,row,col)
+        error=QLabel()
+        grid.addWidget(error,4,0,1,3)
+        buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.Reset)
+        buttons.button(QDialogButtonBox.Reset).setProperty('fixedCaption','全部自动')
+        buttons.button(QDialogButtonBox.Reset).setText(ui_text('全部自动'))
+        buttons.button(QDialogButtonBox.Reset).clicked.connect(lambda:[b.clear() for pair in fields.values() for b in pair])
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dialog.reject)
+        grid.addWidget(buttons,5,0,1,3)
+        return dialog,fields,error
+
     def sync_ranges(self):
         for k,(low,high) in self.ranges.items():
             lo,_,hi=(self.cfg.get(k+'r') or '').partition(',')
@@ -347,6 +352,8 @@ class Layers:
             high.setText(hi)
 
     def edit_ranges(self):
+        if not self.mode.value():
+            return self.edit_preview_range()
         self.sync_ranges()
         self.range_error.setText(ui_text('上下限同时留空时自动调整'))
         self.range_dialog.exec()

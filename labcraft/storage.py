@@ -1,5 +1,6 @@
 """Storage V2 authority files. SQLite is only a derived view."""
 import json
+import math
 import os
 import tempfile
 import uuid
@@ -142,6 +143,12 @@ def validate(obj):
                             versions=dict).items():
         if not isinstance(obj.get(field), kind):
             raise ValueError(f'伴随文件字段无效 {field}')
+    ranges=obj.get('preview_range',{})
+    if not isinstance(ranges,dict) or any(
+        axis not in ('x','y') or not isinstance(pair,list) or len(pair)!=2 or
+        not all(type(v) in (float,int) and math.isfinite(v) for v in pair) or pair[0]>=pair[1]
+        for axis,pair in ranges.items()):
+        raise ValueError('浏览绘图范围无效')
     for fit in obj['fit_results']:
         if not isinstance(fit, dict) or 'id' not in fit:
             raise ValueError('拟合记录格式无效或缺少 id')

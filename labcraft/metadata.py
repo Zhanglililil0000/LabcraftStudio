@@ -29,14 +29,23 @@ class ExperimentInfo:
         editor.setPlaceholderText('、'.join(options) or '自定义偏振')
         return options
 
-    def change_kind(self,index):
-        kind=self.fields['kind'][0].itemData(index)
+    def change_kind(self,_):
+        kind=self.fields['kind'][1].text().strip()
         self.queue_meta('kind')
         # Preserve existing and custom polarizations during batch edits.
         self.polarization_options(kind)
+        self.show_polarization(kind=='SFG')
         if kind=='Raman':
             self.field_actions['excitation'][0].setChecked(True)
             self.form.setRowVisible(self.fields['excitation'][0],True)
+
+    def show_polarization(self,sfg):
+        filled=bool(self.fields['pol'][1].text().strip()) or any(
+            parse_meta(r['meta']).get('pol') for r in self.meta_rows)
+        action=self.field_actions['pol'][0]
+        action.setChecked(sfg or filled)
+        action.setEnabled(not (sfg or filled))
+        self.form.setRowVisible(self.fields['pol'][0],sfg or filled)
 
     def toggle_field(self,key,visible):
         box,editor,_=self.fields[key]
@@ -48,7 +57,12 @@ class ExperimentInfo:
 
     def queue_meta(self,key):
         if not self.meta_rows: return
-        self.pending_meta[key]=(self.fields[key][0].currentData() or '') if key=='kind' else self.fields[key][1].text().strip()
+        box,editor,_=self.fields[key]
+        value=editor.text().strip()
+        if key=='kind':
+            index=box.findText(value)
+            if index>=0: value=box.itemData(index)
+        self.pending_meta[key]=value
         if key in self.field_actions:
             self.field_actions[key][0].setEnabled(False)
         self.meta_status.setText(ui_text('等待保存…'))
@@ -59,6 +73,7 @@ class ExperimentInfo:
         self.meta_timer.stop()
         if not self.pending_meta: return True
         changes=self.pending_meta.copy()
+        self.meta_write_error=None
         if changes.get('date'):
             try:
                 value=changes['date']
@@ -71,6 +86,7 @@ class ExperimentInfo:
             try:
                 self.cat.update(self.meta_rows,changes)
             except Exception as exc:
+                self.meta_write_error=exc
                 self.meta_status.setText(ui_message(f'未保存：{exc}'))
                 return False
             if any(previous[r['id']]!=r['meta'] for r in self.meta_rows):
@@ -79,6 +95,8 @@ class ExperimentInfo:
                 self.pending_meta.pop(k)
                 if k in self.field_actions:
                     self.field_actions[k][0].setEnabled(not value)
+            if 'pol' in changes or 'kind' in changes:
+                self.show_polarization(any(parse_meta(r['meta']).get('kind')=='SFG' for r in self.meta_rows))
             keys={r['id'] for r in self.meta_rows}
             for key in keys: self.search_cache.pop(key,None)
             if keys.intersection(l['id'] for l in self.layers) and changes.keys() & set(self.cfg.get('legend_fields',['pol','sample','concentration'])):
@@ -91,6 +109,15 @@ class ExperimentInfo:
 
     def finish_meta(self):
         if self.flush_meta(): return True
+        if self.meta_write_error is not None or any(
+                not self.cat.path(row).is_file() for row in self.meta_rows):
+            from PySide6.QtWidgets import QMessageBox
+            result=QMessageBox.warning(self,ui_text('实验信息'),self.meta_status.text()+
+                '\n'+ui_text('放弃本次未保存的实验信息并继续？'),
+                QMessageBox.Discard|QMessageBox.Cancel,QMessageBox.Cancel)
+            if result==QMessageBox.Discard:
+                self.pending_meta.clear()
+                return True
         self.statusBar().showMessage(ui_message(self.meta_status.text()),6000)
         self.restore({r['id'] for r in self.meta_rows})
         return False
@@ -124,16 +151,21 @@ class ExperimentInfo:
         self.add_field.setEnabled(bool(rows))
         self.add_field.setToolTip(ui_text('显示或隐藏更多实验字段') if rows else ui_text('请先选择光谱文件后再添加字段'))
         for k,(box,editor,hint) in self.fields.items():
-            values={str(m.get(k,'SFG' if k=='kind' else '')) for m in metas}
+            values={str(m.get(k,'')) for m in metas}
             if k=='kind':
-                box.setCurrentIndex(box.findData(next(iter(values))) if len(values)==1 else -1)
+                value=next(iter(values)) if len(values)==1 else ''
+                index=box.findData(value)
+                box.setCurrentIndex(index)
+                if index<0: editor.setText(value)
                 self.polarization_options(editor.text())
             if k=='pol' and len(values)==1:
                 hint=editor.placeholderText()
             editor.setPlaceholderText(ui_text('多个值' if len(values)>1 else hint))
             if k!='kind': editor.setText(next(iter(values)) if len(values)==1 else '')
             box.setEnabled(bool(rows))
-            if k in self.field_actions:
+            if k=='pol':
+                self.show_polarization(any(m.get('kind')=='SFG' for m in metas))
+            elif k in self.field_actions:
                 action,title=self.field_actions[k]
                 filled=any(v.strip() for v in values)
                 show=filled or (k=='excitation' and self.fields['kind'][1].text()=='Raman')
