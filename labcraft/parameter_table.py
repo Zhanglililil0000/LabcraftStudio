@@ -336,7 +336,7 @@ class ParameterTable(QWidget):
         h=self.grid.horizontalHeader()
         return [h.logicalIndex(j) for j in range(self.model.columnCount())]
 
-    def matrix(self,selection=False,headers=True,formatted=False,flags=False):
+    def matrix(self,selection=False,headers=True,formatted=False,flags=False,*,combine_errors=False,transpose=None):
         m=self.model
         chosen=self.grid.selectedIndexes() if selection else []
         visual=self.visual()
@@ -355,8 +355,9 @@ class ParameterTable(QWidget):
         out=[]
         for key in keys:
             if key=='include': continue
+            if combine_errors and key.endswith(':errors'): continue
             out.append(key)
-            if key in self.fields and not formatted:
+            if key in self.fields and not formatted and not combine_errors:
                 if key+':errors' not in keys: out.append(key+':errors')
                 if flags: out.extend([key+':held',key+':shared'])
         matrix=[]
@@ -366,24 +367,39 @@ class ParameterTable(QWidget):
             line=[]
             for k in out:
                 v=self.cell(i,k) if formatted else self.raw(i,k)
+                if combine_errors and k in self.fields and v is not None:
+                    error=self.raw(i,k+':errors')
+                    if error is not None:
+                        v=f'{v} ± {error}'
                 line.append('' if v is None else str(v))
             matrix.append(line)
-        return list(map(list,zip(*matrix))) if m.flip else matrix
+        if transpose is None:
+            transpose=m.flip
+        if transpose:
+            return [list(column) for column in zip(*matrix)]
+        return matrix
 
     def copy(self,headers=False):
         buf=StringIO()
         csv.writer(buf,delimiter='\t',lineterminator='\n').writerows(self.matrix(True,headers))
         QApplication.clipboard().setText(buf.getvalue())
 
-    def export(self,flags=False):
-        name,_=QFileDialog.getSaveFileName(self,tr('导出参数表'),'parameters.csv','CSV (*.csv)')
+    def export(self,flags=False,*,combine_errors=False):
+        vertical=tr('竖排（每条拟合记录一列）')
+        horizontal=tr('横排（每条拟合记录一行）')
+        direction,accepted=QInputDialog.getItem(
+            self,tr('导出方向'),tr('请选择 CSV 的排列方向'),[vertical,horizontal],0,False)
+        if not accepted: return
+        filename='parameters-value-error.csv' if combine_errors else 'parameters.csv'
+        name,_=QFileDialog.getSaveFileName(self,tr('导出参数表'),filename,'CSV (*.csv)')
         if not name: return
         from pathlib import Path
         path=Path(name)
         if path.suffix.lower()!='.csv': path=Path(name+'.csv')
         if path.exists() and not self.controller.confirm(tr('覆盖已有文件？')): return
         buf=StringIO()
-        csv.writer(buf).writerows(self.matrix(flags=flags))
+        rows=self.matrix(flags=flags,combine_errors=combine_errors,transpose=direction==vertical)
+        csv.writer(buf).writerows(rows)
         raw=buf.getvalue().encode('utf-8-sig')
         dest=QSaveFile(str(path))
         if not dest.open(QIODevice.WriteOnly) or dest.write(raw)!=len(raw) or not dest.commit():
@@ -404,6 +420,7 @@ class ParameterTable(QWidget):
                          ('应用筛选到绘图',self.apply_filter),('转置',lambda:self.toggle('flip')),
                          ('显示固定与共享标记',lambda:self.toggle('flags')),
                          ('复制并包含表头',lambda:self.copy(True)),('导出 CSV…',self.export),
+                         ('导出 CSV（值 ± 误差）…',lambda:self.export(combine_errors=True)),
                          ('导出 CSV（含状态）…',lambda:self.export(True))]:
             menu.addAction(tr(title),lambda checked=False,f=fn:f())
         menu.exec(self.mapToGlobal(self.rect().topRight()))
