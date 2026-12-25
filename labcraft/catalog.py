@@ -102,9 +102,10 @@ class Catalog(Store,Pairs):
             raise ValueError('请输入有效的方案名称')
         target=folder/(stem+'.json')
         if source.name==target.name: return source
-        if target!=source and os.path.lexists(target):
-            raise FileExistsError('已有同名绘图方案，请使用其他名称')
-        source.rename(target)
+        with st.lock(self.control):
+            if target!=source and os.path.lexists(target):
+                raise FileExistsError('已有同名绘图方案，请使用其他名称')
+            source.rename(target)
         return target
 
     def write_recipe(self,stem,recipe,folder=None):
@@ -124,7 +125,6 @@ class Catalog(Store,Pairs):
                 index+=1
 
     def replace_recipe(self,path,recipe,stamp):
-        import tempfile
         self.recipe_folder(path.parent)
         if path.suffix.lower()!='.json' or path.is_symlink():
             raise ValueError('只能更新当前项目的方案')

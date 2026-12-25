@@ -132,9 +132,8 @@ class Recycle:
     def purge_bin(self,keys):
         if not keys: return
         self.browser.cancel()
-        db=self.cat.db
-        linked=db.execute("select 1 from sqlite_master where name='links'").fetchone()
         removed=0
+        empty_tokens=[]
         failures=[]
         for key in keys:
             file=checked(self.cat.root,key)
@@ -155,7 +154,12 @@ class Recycle:
                 parent=parent.parent
             token=Path(key).parts[1]
             if not os.path.lexists(self.cat.root/'.trash'/token):
-                with db: db.execute('delete from trash where token=?',(token,))
+                empty_tokens.append(token)
+        if empty_tokens:
+            try:
+                self.cat.prune_trash(empty_tokens)
+            except (OSError,ValueError) as exc:
+                failures.append(str(exc))
         if removed:
             self.statusBar().showMessage(ui_message(f'已永久清理 {removed} 个文件，已重置撤回记录'),8000)
         if failures:

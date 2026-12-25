@@ -256,11 +256,8 @@ class History:
             if previous is not None:
                 self.cat.replace_recipe(path,previous,path.stat().st_mtime_ns)
             elif state:
-                recycle=self.cat.root/'.trash'
-                if recycle.resolve()!=recycle: raise ValueError('回收目录异常')
-                dest=recycle/uuid.uuid4().hex
-                dest.mkdir(parents=True)
-                path.rename(dest/path.name)
+                self.cat.manage([path])
+                self.rescan(force=True)
             elif not QFile.moveToTrash(str(path))[0]:
                 raise OSError('系统回收站不可用，已保留文件')
             self.show_recipes()

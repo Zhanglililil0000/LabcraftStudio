@@ -170,7 +170,7 @@ class Recipes:
         box.setTextFormat(Qt.PlainText)
         box.setInformativeText(ui_text('不保存将丢失本次绘图修改。'))
         for role,label in ((QMessageBox.Save,'保存并退出'),(QMessageBox.Discard,'不保存并退出'),(QMessageBox.Cancel,'取消')):
-            box.button(role).setText(label)
+            box.button(role).setText(ui_text(label))
         box.setDefaultButton(QMessageBox.Save)
         box.setEscapeButton(QMessageBox.Cancel)
         choice=box.exec()
@@ -227,7 +227,10 @@ class Recipes:
                 raise ValueError('方案发生外部变化，请另存为')
             previous=json.loads(self.recipe_bytes) if path else None
             if path:
-                recipe={**previous,**recipe}
+                merged={**previous,**recipe}
+                if 'parameter_sets' not in recipe:
+                    merged.pop('parameter_sets',None)
+                recipe=merged
                 self.cat.replace_recipe(path,recipe,self.recipe_stamp)
             else:
                 path=self.cat.write_recipe(stem,recipe,folder)

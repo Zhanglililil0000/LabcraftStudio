@@ -147,7 +147,7 @@ class SNRDialog(QDialog):
                                        swapMode="sort")
             self.plot.addItem(band,ignoreBounds=True)
             self.regions.append(band)
-            title = self.second if i==2 else QLabel(("信号区","噪声区 1")[i])
+            title = self.second if i==2 else QLabel(ui_text(("信号区","噪声区 1")[i]))
             title.setStyleSheet(f"color:{color}")
             grid.addWidget(title,i,0)
             edits = [QLineEdit(str(v)) for v in pair]

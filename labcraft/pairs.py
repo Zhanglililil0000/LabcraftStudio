@@ -108,6 +108,23 @@ class Pairs:
             finally:
                 recover(self.root,self.control)
 
+    def prune_trash(self,tokens):
+        tokens=set(tokens)
+        if not tokens: return
+        with st.lock(self.control):
+            if self.file.read_bytes()!=self.project_raw:
+                raise ValueError('项目已变化，请刷新')
+            remaining=[e for e in self.project['trash'] if e['token'] not in tokens]
+            if len(remaining)==len(self.project['trash']):
+                return
+            project=deepcopy(self.project)
+            project['trash']=remaining
+            self.project_raw=st.atomic(self.file,project,self.project_raw)
+            self.project=project
+            if self.db is not None:
+                with self.db:
+                    self.db.executemany('delete from trash where token=?',[(t,) for t in tokens])
+
 
 def independent_copy(obj):
     obj = deepcopy(obj)

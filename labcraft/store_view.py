@@ -270,22 +270,35 @@ class Store:
                 errors.append(f'孤立伴随文件 {orphan}，候选 {matches}')
             files={k:v for k,v in files.items() if k in docs}
             groups={}
+            prev_cache=getattr(self,'_numeric_cache',{})
+            numeric_cache={}
             for key,obj in docs.items():
                 if key in files:
-                    files[key]['meta']=json.dumps(obj['metadata'],ensure_ascii=False)
+                    meta_json=json.dumps(obj['metadata'],ensure_ascii=False)
+                    files[key]['meta']=meta_json
                     files[key]['dataset_id']=obj['dataset_id']
                     if obj['fit_results'] or obj['snr_results']:
+                        stamp=stamps.get(key)
+                        cache_key=(stamp[0],stamp[1],meta_json) if stamp and len(stamp)>=2 else None
+                        cached=prev_cache.get(key)
                         try:
-                            current=st.integrity(self.root/key,obj['metadata'])['numeric']
+                            if cache_key and cached and cached[:3]==cache_key:
+                                current=cached[3]
+                            else:
+                                current=st.integrity(self.root/key,obj['metadata'])['numeric']
+                                if cache_key: numeric_cache[key]=(*cache_key,current)
                         except OSError as exc:
                             errors.append(f'{key} · {exc}')
                         else:
+                            if cache_key and key not in numeric_cache:
+                                numeric_cache[key]=(*cache_key,current)
                             for ident,version in obj['versions'].items():
                                 if version.get('numeric') and version['numeric']!=current:
                                     errors.append(f'{key} 数据版本变化，需复核 {ident}')
                 for r in obj['fit_results']:
                     if 'run' in r:
                         groups.setdefault(r['run'],set()).add(r['dataset'])
+            self._numeric_cache=numeric_cache
             for obj in docs.values():
                 for group,run in obj['global_runs'].items():
                     if groups.get(group)!=set(range(len(run['datasets']))):

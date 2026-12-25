@@ -1,4 +1,5 @@
 """Interactive spectrum rendering and linked axes for the main window."""
+import logging
 from .ui_language import ui_message, ui_text
 from pathlib import Path
 from html import escape
@@ -378,4 +379,6 @@ class PlotCanvas:
                     self.residual_items[visible[j]]=item
             self.balance_panels()
             self.guides.paint_lines()
-        except Exception as exc: self.statusBar().showMessage(ui_message(str(exc)))
+        except Exception as exc:
+            logging.getLogger(__name__).exception('绘图渲染失败')
+            self.statusBar().showMessage(ui_message(str(exc)))

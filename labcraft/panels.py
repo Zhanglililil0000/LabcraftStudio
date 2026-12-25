@@ -1,4 +1,5 @@
 """Panel chrome, splitter interaction and workspace operations."""
+import logging
 from .ui_language import ui_message, ui_text
 from copy import deepcopy
 from pathlib import Path
@@ -496,7 +497,7 @@ class Board(QScrollArea):
         try:
             dlg.setWindowTitle(ui_text('打开素材'))
             dlg.setText(Path(path).name)
-            new=dlg.addButton('使用空位' if empty else '向右拆分',QMessageBox.AcceptRole)
+            new=dlg.addButton(ui_text('使用空位' if empty else '向右拆分'),QMessageBox.AcceptRole)
             replace=dlg.addButton(ui_text('替换当前'),QMessageBox.DestructiveRole)
             dlg.addButton(QMessageBox.Cancel)
             dlg.setDefaultButton(new)
@@ -601,7 +602,8 @@ class Board(QScrollArea):
                     if comparable(disk)==self.saved:
                         self.host.recipe_stamp=current.stat().st_mtime_ns
                         self.host.recipe_bytes=current.read_bytes()
-            except Exception: pass
+            except (OSError,ValueError,KeyError,TypeError,AttributeError):
+                logging.getLogger(__name__).warning('刷新当前工作区方案戳记失败',exc_info=True)
 
     def refresh_assets(self,old):
         host=self.host
