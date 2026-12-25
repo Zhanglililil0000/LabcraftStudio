@@ -1,14 +1,16 @@
 """Temporary-project comparison, shared snapshots, rendering, undo and persistence."""
+import csv
 import json
 import sys
 import numpy as np
 from unittest.mock import patch
 from unittest import TestCase
-from PySide6.QtWidgets import QApplication,QFileDialog
+from PySide6.QtWidgets import QApplication,QFileDialog,QInputDialog
 from PySide6.QtCore import Qt,QTimer
 from tests.test_plot_panels import exercise
 from labcraft import fit_models as fm, parameter_data as pd, workspace_recipe as wr
 from labcraft.parameter_actions import Mapping,Records
+from labcraft.ui_language import ui_text as tr
 from labcraft.workspace_export import export,Options,preview_image
 
 
@@ -45,10 +47,46 @@ def check(w,root):
     table.rebuild()
     assert table.matrix()[2][1:3]==['0','0']
     assert table.matrix()[3][2]==''
-    dest=root.parent/'comparison.csv'
-    with patch.object(QFileDialog,'getSaveFileName',return_value=(str(dest),'CSV')):
-        table.export(flags=True)
-    assert 'HELD' not in dest.read_text('utf-8-sig') and 'A1_held' in dest.read_text('utf-8-sig')
+    with patch('labcraft.parameter_table.QMenu') as menu:
+        table.options()
+        menu_actions=dict(args for args,_ in menu.return_value.addAction.call_args_list)
+
+    vertical=tr('竖排（每条拟合记录一列）')
+    horizontal=tr('横排（每条拟合记录一行）')
+
+    def export_direction(action,filename,direction):
+        destination=root.parent/filename
+        with patch.object(QInputDialog,'getItem',return_value=(direction,True)) as choose, \
+             patch.object(QFileDialog,'getSaveFileName',return_value=(str(destination),'CSV')):
+            action()
+        assert choose.call_args.args[3:]==([vertical,horizontal],0,False)
+        with destination.open(encoding='utf-8-sig',newline='') as stream:
+            return list(csv.reader(stream))
+
+    for mode,label in [('split','导出 CSV…'),('flags','导出 CSV（含状态）…'),
+                       ('combined','导出 CSV（值 ± 误差）…')]:
+        action=menu_actions[tr(label)]
+        vertical_rows=export_direction(action,f'{mode}-vertical.csv',vertical)
+        horizontal_rows=export_direction(action,f'{mode}-horizontal.csv',horizontal)
+        assert vertical_rows==[list(column) for column in zip(*horizontal_rows)]
+        assert all(len(row)==4 for row in vertical_rows)
+        fields={row[0]:row[1:] for row in vertical_rows}
+        if mode=='combined':
+            assert fields['A1']==['0.35 ± 0.02','0 ± 0','0.42']
+            assert not any(name.endswith('_err') for name in fields)
+        else:
+            assert fields['A1']==['0.35','0','0.42']
+            assert fields['A1_err']==['0.02','0','']
+        assert ('A1_held' in fields)==('A1_linked' in fields)==(mode=='flags')
+        table.toggle('flip')
+        assert export_direction(action,f'{mode}-flipped-vertical.csv',vertical)==vertical_rows
+        assert export_direction(action,f'{mode}-flipped-horizontal.csv',horizontal)==horizontal_rows
+        table.toggle('flip')
+        with patch.object(QInputDialog,'getItem',return_value=('',False)), \
+             patch.object(QFileDialog,'getSaveFileName') as save:
+            action()
+            save.assert_not_called()
+
     table.grid.selectRow(0)
     table.copy(True)
     assert '0.35' in QApplication.clipboard().text()
