@@ -440,6 +440,7 @@ class Browsing:
             self.statusBar().showMessage(ui_text('请先还原回收站数据，或选中项目内文件。'),4000)
             return
         self.layer_button.setVisible(bool(index))
+        self.clean_tool.setVisible(not index)
         self.statusBar().showMessage(ui_message('分析模式' if index else '浏览模式 · 预览不改变图层'))
         from .theme import show_toolbar_labels
         group_acts = set(getattr(self, '_bar_group_actions', ()))
@@ -486,6 +487,13 @@ class Browsing:
             prefix='' if folder==self.cat.root else folder.relative_to(self.cat.root).as_posix()+'/'
             paths=[(k,self.cat.root/k) for k in self.items if k.startswith(prefix)]
             self.browser.folder(folder.name,paths)
+
+    def clean_selected(self):
+        rows=self.selected()
+        if len(rows)!=1 or len(self.tree.selectedItems())!=1:
+            self.statusBar().showMessage(ui_text('请先选择一张光谱'),4000)
+            return
+        self.clean_data(rows[0]['id'])
 
     def preview_actions(self,menu,node,selected=None):
         deleted=node.data(0,BIN)

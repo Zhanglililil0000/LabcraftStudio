@@ -3,6 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -17,6 +18,14 @@ from labcraft.fit_models import DESCRIPTIONS
 from tests.test_plot_panels import exercise
 
 class LanguageTests(unittest.TestCase):
+    def test_unique_translation_keys(self):
+        path = Path(ui.__file__).with_name("locales") / "en.json"
+        pairs = json.loads(path.read_text(encoding="utf8"), object_pairs_hook=list)
+        seen = set()
+        for key, _ in pairs:
+            self.assertNotIn(key, seen)
+            seen.add(key)
+
     def test_live_menu(self):
         app = QApplication.instance() or QApplication([])
         with TemporaryDirectory() as tmp:

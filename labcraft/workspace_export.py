@@ -42,19 +42,9 @@ def plot_renderer(plot,transparent,rect):
     data=plot.plot_data()
     if not data:
         raise ValueError('没有可绘制的图层')
-    cfg=plot.cfg
-    n=1 if cfg['mode']=='叠加' else len(data)
-    sizes=pl.fonts(cfg)
     out=BytesIO()
-    with rc_context({'font.family':['DejaVu Sans','Microsoft YaHei'],
-                     'axes.labelsize':sizes['axis'],'xtick.labelsize':sizes['ticks'],
-                     'ytick.labelsize':sizes['ticks'],'legend.fontsize':sizes['legend'],
-                     'legend.title_fontsize':sizes['legend'],'svg.fonttype':'path'}):
-        fig=pl.render(None,data,cfg,n)
-        # Use the available panel aspect without stretching glyphs or circles.
-        w,h=fig.get_size_inches()
-        aspect=max(.25,min(4,rect.width()/rect.height()))
-        fig.set_size_inches(max(w,h*aspect),max(h,w/aspect))
+    with rc_context({'svg.fonttype':'path'}):
+        fig=pl.export(None,data,plot.cfg,panel=plot,aspect=rect.width()/rect.height())
         fig.savefig(out,format='svg',transparent=transparent)
         fig.clear()
     renderer=QSvgRenderer(QByteArray(out.getvalue()))

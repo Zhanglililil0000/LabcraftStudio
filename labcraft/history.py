@@ -189,7 +189,7 @@ class History:
         self.recording_blocked=True
         try:
             if inverse: inverse()
-            if state:
+            if state and not (label in ('绘图范围','自动范围') and self.restore_dual_ranges(state)):
                 cfg,layers,path,index,ranges,workspace,saved=deepcopy(state)
                 self.board.saved=saved
                 if workspace or self.board.extended:
@@ -209,6 +209,21 @@ class History:
             self.warn(f'无法撤回 {label}：{exc}')
         finally:
             self.recording_blocked=False
+
+    def restore_dual_ranges(self,state):
+        """Keep the live right axis during undo if only plot limits changed."""
+        cfg,layers,path,_,_,workspace,_=state
+        if (not self.right_views or path!=self.current_recipe or layers!=self.layers
+                or bool(workspace)!=self.board.extended
+                or (workspace and workspace['active_panel']!=self.board.active)):
+            return False
+        changed={k for k in cfg.keys()|self.cfg.keys() if cfg.get(k)!=self.cfg.get(k)}
+        if not changed or not changed<={'xr','yr','y2r'}:
+            return False
+        self.cfg=deepcopy(cfg)
+        self.sync_ranges()
+        self.active_plot.apply_ranges()
+        return True
 
     def reverse_metadata(self,values):
         with self.cat.write():

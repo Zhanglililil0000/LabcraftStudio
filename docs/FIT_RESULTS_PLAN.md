@@ -10,7 +10,7 @@
 2. 左侧选择一份光谱，在「实验信息」旁的「拟合结果」中新建记录。选择 X、Y 列及峰数，输入数值和可选误差。可为同一文件新建多套记录。
 3. 选择输出并点击「添加到图层」。实验数据仍按原方式添加。图层共享原有样式、排序、双轴、撤销、方案及导出。移除图层不会移除记录。重建图层锁定源列，残差使用全部原始采样点。数据变化时跳过失效图层，导出前需隐藏或移除它。
 4. sfg_lor@1 按 LorenzianFitting.ipf 定义 χ = K0 + i K1 + Σ A/(ω₀ − x − i Γ)。K0 和 K1 是非共振实部、虚部。每峰依次为有符号振幅、中心和正半高半宽。Igor 返回 |χ|²，复数分量为重建值。单峰和双峰已做数值测试，待 Igor 参考数组对照。
-5. 沿用 v1 的 links UID 和延迟建表方式，在首次保存时创建 fit_records。绘图方案存储完整参数快照。全局拟合另存于 global_runs，fit_records 通过组 ID 和数据集序号关联。运行 python -m tests.test_fit 及 python -m tests.test_app 验证。
+5. [Storage V2](development/P0.md) 在光谱对应的 `.labmeta.json` 中保存 `fit_results` 和关联的 `global_runs`。绘图方案通过 `links` 解析光谱身份，图层保留拟合参数快照。SQLite 仅用于查询。分别运行 `python -m tests.test_fit`、`python -m tests.test_storage` 和 `python -m tests.test_app` 验证。
 
 6. 普通拟合可从「拟合结果 → 粘贴 Igor」导入。粘贴 Coefficient values 标题和 K0 起的连续参数行，核对峰数、X/Y 列和名称后保存。标题明确 one standard deviation 时显示 1σ。误差缺失留空，零误差保留，仅明确标注 *HELD* 时显示固定。双击已保存的参数表可查看原文。系数表自身不包含模型名称，需从下拉框选取 sfg_lor 或 sfg_lor_ChargedInterface。
 
@@ -27,4 +27,4 @@
 
 ## SNR 基线法
 
-独立于拟合记录，参见[使用指南](USAGE.md)。snr_records 按光谱 UID 和 X/Y 列组合保存一次测量的条件、数据摘要及结果。当前不使用拟合残差计算 SNR。
+信噪比测量独立于拟合记录，参见[使用指南](USAGE.md)。光谱伴随文件的 `snr_results` 按 X/Y 列组合保存测量条件、数据摘要及结果。当前不使用拟合残差计算 SNR。

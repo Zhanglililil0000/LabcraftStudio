@@ -203,6 +203,12 @@ ICON_PATHS = {
     "note_plus": (
         '<path d="M14 21H5V3h10l4 4v5M14 3v5h5M8 12h5M15 17h7M18.5 13.5v7"/>'
     ),
+    "plot_plus": (
+        '<path d="M3 4v16h17M6 15l4-6 4 4 3-3M18 2v6M15 5h6"/>'
+    ),
+    "clean_spike": (
+        '<path d="M2 16h5L10 3l3 13h8M16 5l5 5m0-5-5 5"/>'
+    ),
     "axis_range": (
         '<path d="M4 20V4M4 20h16"/>'
         '<path d="m8 12 3-3 3 4 4-6"/>'

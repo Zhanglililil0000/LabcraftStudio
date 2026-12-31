@@ -3,7 +3,7 @@ from .ui_language import ui_message, ui_text
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSettings
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QInputDialog, QLineEdit, QMessageBox, QStyle, QTreeWidgetItem,
@@ -14,10 +14,94 @@ from . import workspace_recipe as wr
 from .browser import BIN
 from .catalog import recipe_stem
 from .history import editing
+from .plot_template import TEMPLATE_KEYS, TemplateDialog
 from .theme import ui_icon
 
 
 class Recipes:
+    def populate_templates(self):
+        menu=self.template_menu
+        menu.clear()
+        if not self.cat or not self.mode.value() or self.active_plot is self.idle_plot:
+            menu.addAction(ui_text('请先在分析模式中选择绘图面板')).setEnabled(False)
+            return
+        try:
+            templates=json.loads(self.settings.value('plot/templates','{}'))
+            if not isinstance(templates,dict) or not all(isinstance(t,dict) for t in templates.values()):
+                raise ValueError
+        except (ValueError,TypeError):
+            menu.addAction(ui_text('绘图设置模板格式无效')).setEnabled(False)
+            return
+        menu.addAction(ui_text('保存当前绘图设置为模板…'),lambda:self.save_template(templates))
+        if not templates: return
+        menu.addSection(ui_text('应用到当前绘图'))
+        for name in sorted(templates):
+            menu.addAction(name.replace('&','&&'),lambda checked=False,n=name:self.apply_template(templates[n]))
+        menu.addSeparator()
+        remove=menu.addMenu(ui_text('删除模板'))
+        for name in sorted(templates):
+            remove.addAction(name.replace('&','&&'),lambda checked=False,n=name:self.delete_template(templates,n))
+
+    def save_template(self,templates):
+        dialog=TemplateDialog(self,self.cfg)
+        try:
+            if not dialog.exec(): return
+            name=dialog.name.text().strip()
+            keys=dialog.selected_keys()
+            if not name or not keys: return
+        finally:
+            dialog.deleteLater()
+        if name in templates and QMessageBox.question(self,ui_text('绘图设置模板'),
+                ui_text('覆盖同名模板？'),QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+        # Remember selected defaults even if their optional keys are absent.
+        templates[name]={'_keys':keys,**{k:self.cfg[k] for k in keys if k in self.cfg}}
+        self.write_templates(templates)
+
+    def delete_template(self,templates,name):
+        if QMessageBox.question(self,ui_text('删除模板'),ui_text('删除模板「{}」？').format(name),
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
+        del templates[name]
+        self.write_templates(templates)
+
+    def write_templates(self,templates):
+        self.settings.setValue('plot/templates',json.dumps(templates,ensure_ascii=False))
+        self.settings.sync()
+        if self.settings.status()!=QSettings.NoError:
+            return self.warn(ui_text('绘图设置模板保存失败'))
+        self.statusBar().showMessage(ui_text('绘图设置模板已更新'),3000)
+
+    @editing('应用绘图设置模板')
+    def apply_template(self,template):
+        cfg=self.cfg.copy()
+        # Older templates captured all settings, including implicit defaults.
+        keys=template.get('_keys',list(TEMPLATE_KEYS))
+        if not isinstance(keys,list) or not keys or any(k not in TEMPLATE_KEYS for k in keys):
+            return self.warn(ui_text('绘图设置模板格式无效'))
+        for k in keys:
+            if k in template: cfg[k]=template[k]
+            elif k in pl.defaults: cfg[k]=pl.defaults[k]
+            else: cfg.pop(k,None)
+        try:
+            for axis in ('x','y','y2'): pl.limits(cfg,axis)
+            if (any(not isinstance(cfg[k],str) for k in TEMPLATE_KEYS if k in pl.defaults)
+                    or cfg['mode'] not in ('叠加','上下并排','左右并排')
+                    or any(type(cfg[k]) is not bool for k in ('legend_show','legend_prefix','split_residuals') if k in cfg)
+                    or any(not isinstance(cfg[k],str) for k in ('legend_position','legend_separator') if k in cfg)
+                    or not isinstance(cfg.get('legend_header',''),str)
+                    or not isinstance(cfg.get('legend_fields',[]),list)
+                    or not all(isinstance(f,str) for f in cfg.get('legend_fields',[]))
+                    or cfg.get('spacing',{})!=pl.spacing(cfg)
+                    or not isinstance(cfg.get('fonts',{}),dict)
+                    or any(type(v) not in (int,float) or not 1<=v<=200 for v in cfg.get('fonts',{}).values())):
+                raise ValueError
+        except (ValueError,TypeError,AttributeError):
+            return self.warn(ui_text('绘图设置模板格式无效'))
+        self.cfg=cfg
+        self.sync()
+        self.sync_ranges()
+        for k,b in self.axes.items(): b.setText(cfg[k])
+        self.render_layers()
+
     def recipe_folders(self):
         return [p for p in self.cat.dirs if p.is_relative_to(self.cat.recipes)]
 
@@ -96,7 +180,9 @@ class Recipes:
     def blank_plot(self):
         if not self.cat: return
         if not self.board.flush(): return
-        if (self.layers or self.board.extended) and QMessageBox.question(self,ui_text('新建空白绘图'),ui_text('清空当前画布？未保存的修改将丢失。'))!=QMessageBox.Yes: return
+        if (self.layers or self.board.extended or self.plot_changed()) and QMessageBox.question(
+                self,ui_text('新建绘图方案'),ui_text('清空当前画布？未保存的修改将丢失。'),
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes: return
         self.tree.setCurrentItem(self.nodes[self.cat.root])
         self.mode.setValue(1)
         self.set_recipe(None)

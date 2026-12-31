@@ -26,6 +26,29 @@ def frame_plot(plot):
         axis.setTickPen(ink)
 
 
+class SpacedAxis(pg.AxisItem):
+    """Measure tick labels with the actual plot font and number formatting."""
+    def __init__(self,edge,gap,timer):
+        self.gap=gap
+        self.timer=timer
+        self.extent=0
+        super().__init__(edge)
+
+    def generateDrawSpecs(self,painter):
+        specs=super().generateDrawSpecs(painter)
+        if specs and specs[2]:
+            bottom=self.orientation=='bottom'
+            ticks=max(rect.height() if bottom else rect.width() for rect,_,_ in specs[2])
+            offset=self.style['tickTextOffset'][int(bottom)]
+            title=self.label.boundingRect().height()-8 if self.label.isVisible() else 0
+            extent=math.ceil(ticks+offset+title+self.gap)
+            if self.extent!=extent:
+                self.extent=extent
+                # Resize after painting; changing the grid inside paint is unsafe.
+                self.timer.start()
+        return specs
+
+
 class FixedView(pg.ViewBox):
     """Keep plot navigation explicit while leaving guide handles interactive."""
     def __init__(self):
@@ -50,6 +73,9 @@ class Canvas(pg.GraphicsLayoutWidget):
 
     def __init__(self,tree):
         super().__init__()
+        # Overlaid ViewBoxes and their children are frequently moved or
+        # replaced. Avoid stale BSP entries during the next Windows paint.
+        self.scene().setItemIndexMethod(QGraphicsScene.NoIndex)
         self.tree=tree
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
@@ -272,34 +298,52 @@ class Layers(LayerFolders):
 
     @editing('绘图区字号')
     def edit_plot_fonts(self):
+        self.plot_options('fonts','绘图区字号',[
+            ('title','图表标题'),('axis','坐标轴标题与单位'),('ticks','坐标刻度'),
+            ('legend','图例与首行说明'),('guide','辅助线坐标')],pl.FONT_DEFAULTS,pl.fonts(self.cfg))
+
+    @editing('坐标轴与外边距')
+    def edit_plot_spacing(self):
+        self.plot_options('spacing','坐标轴与外边距',[
+            ('x_ticks','X 轴线到刻度数字'),('x_title','X 刻度数字到轴标题'),
+            ('y_ticks','Y 轴线到刻度数字'),('y_title','Y 刻度数字到轴标题'),
+            ('left','左外边距'),('right','右外边距'),('top','上外边距'),('bottom','下外边距')],
+            {},pl.spacing(self.cfg))
+
+    def plot_options(self,option,title,labels,defaults,initial):
         dialog=QDialog(self)
-        dialog.setWindowTitle(ui_text('绘图区字号'))
+        dialog.setWindowTitle(ui_text(title))
         form=QFormLayout(dialog)
         fields={}
-        for key,label in [('title','图表标题'),('axis','坐标轴标题与单位'),('ticks','坐标刻度'),
-                          ('legend','图例与首行说明'),('guide','辅助线坐标')]:
+        for key,label in labels:
             field=QSpinBox()
             field.setObjectName(key)
-            field.setRange(6,36)
+            if option=='spacing':
+                field.setRange(-1,pl.SPACING_LIMITS[key])
+                field.setSpecialValueText(ui_text('自动'))
+            else:
+                field.setRange(6,36)
             field.setSuffix(' pt')
-            field.setValue(pl.fonts(self.cfg)[key])
+            field.setValue(initial.get(key,-1))
             form.addRow(ui_text(label),field)
             fields[key]=field
-        form.addRow(QLabel(ui_text('应用于当前绘图和图片导出。图内说明文本保留各自字号。')))
+        hint=('左右 Y 轴共用间距。外边距应用于整张图。' if option=='spacing' else
+              '应用于当前绘图和图片导出。图内说明文本保留各自字号。')
+        form.addRow(QLabel(ui_text(hint)))
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel|QDialogButtonBox.RestoreDefaults)
         form.addRow(buttons)
-        previous=self.cfg.get('fonts')
+        previous=self.cfg.get(option)
         def preview():
-            values={k:b.value() for k,b in fields.items()}
-            if values==pl.FONT_DEFAULTS:
-                self.cfg.pop('fonts',None)
+            values={k:b.value() for k,b in fields.items() if b.value()>=0}
+            if values==defaults:
+                self.cfg.pop(option,None)
             else:
-                self.cfg['fonts']=values
+                self.cfg[option]=values
             self.draw()
         def reset():
             for k,b in fields.items():
                 b.blockSignals(True)
-                b.setValue(pl.FONT_DEFAULTS[k])
+                b.setValue(defaults.get(k,-1))
                 b.blockSignals(False)
             preview()
         for field in fields.values(): field.valueChanged.connect(preview)
@@ -308,8 +352,8 @@ class Layers(LayerFolders):
         buttons.rejected.connect(dialog.reject)
         try:
             if not dialog.exec():
-                if previous is None: self.cfg.pop('fonts',None)
-                else: self.cfg['fonts']=previous
+                if previous is None: self.cfg.pop(option,None)
+                else: self.cfg[option]=previous
                 self.draw()
         finally:
             dialog.deleteLater()
@@ -365,14 +409,14 @@ class Layers(LayerFolders):
             return self.range_error.setText(ui_text('请填写递增的数字上下限，或同时留空'))
         self.cfg=cfg
         self.range_dialog.accept()
-        self.draw()
+        self.active_plot.apply_ranges()
 
     @editing('自动范围')
     def fit(self):
         for k,fields in self.ranges.items():
             self.cfg[k+'r']=''
             for box in fields: box.clear()
-        self.draw()
+        self.active_plot.apply_ranges()
 
     def drop_layers(self,paths):
         if not self.cat: return

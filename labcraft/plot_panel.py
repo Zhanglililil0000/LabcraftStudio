@@ -1,7 +1,7 @@
 """One live pyqtgraph scene per plot. Only the editor controls are shared."""
 from copy import deepcopy
 from .ui_language import ui_message
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt,QTimer
 from PySide6.QtWidgets import QWidget,QLabel,QVBoxLayout
 from .canvas import PlotCanvas
 from .layers import Canvas
@@ -19,6 +19,9 @@ class PlotPanel(PlotCanvas,QWidget):
         self.folded=set()
         self.index=data.get('index',0)
         self.plots=[]
+        self.axis_timer=QTimer(self)
+        self.axis_timer.setSingleShot(True)
+        self.axis_timer.timeout.connect(self.fit_axis_labels)
         self.right_views={}
         self.curve_items={}
         self.guides=Guides(self)

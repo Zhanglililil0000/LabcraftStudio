@@ -35,6 +35,10 @@ class LayerTree(QTreeWidget):
             else: folded.discard(name)
 
     def keyPressEvent(self,event):
+        if event.key()==Qt.Key_F2:
+            rows=self.selected_rows()
+            if len(rows)==1: self.rename_layer(rows[0])
+            return
         if event.key()==Qt.Key_Delete:
             self.removeRequested.emit()
             return
@@ -94,6 +98,8 @@ class LayerTree(QTreeWidget):
         current=self.currentItem()
         name=current.data(0,Qt.UserRole+1) if current else None
         menu=QMenu(self)
+        if len(rows)==1:
+            menu.addAction(ui_text('重命名图层…')+'\tF2',lambda:self.rename_layer(rows[0]))
         if len(rows)==1 and self.host.layers[rows[0]].get('source')=='parameters':
             sid=self.host.layers[rows[0]]['set_id']
             menu.addAction(ui_text('查看参数表'),lambda:self.host.board.parameters.open_table(sid))
@@ -117,6 +123,18 @@ class LayerTree(QTreeWidget):
         else:
             menu.exec(pos)
         menu.deleteLater()
+
+    @editing('重命名图层')
+    def rename_layer(self,index):
+        from pathlib import Path
+        layer=self.host.layers[index]
+        old=layer.get('name') or Path(layer['id']).stem
+        name,ok=QInputDialog.getText(self,ui_text('重命名图层'),ui_text('图层名称'),text=old)
+        name=name.strip()
+        if not ok or name==layer.get('name'): return
+        if not name: return self.host.warn(ui_text('请输入图层名称'))
+        layer['name']=name
+        self.host.render_layers(index)
 
     def ask_name(self,rows,old=''):
         title='重命名文件夹…' if old else '新建图层文件夹…'

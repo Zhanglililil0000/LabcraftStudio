@@ -5,10 +5,10 @@ from pathlib import Path
 
 
 from PySide6.QtCore import (
-    QFileSystemWatcher, QItemSelectionModel, QSize, QTimer, QUrl,
+    QEvent, QFileSystemWatcher, QItemSelectionModel, QObject, QSize, QTimer, QUrl,
     Qt,
 )
-from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog,
     QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView,
@@ -37,9 +37,22 @@ from .theme import (ThemeSwitcher, apply_theme, cycle_theme, install_hover_toolt
                     show_toolbar_labels, theme_notifier, theme_tokens, ui_icon)
 
 
+class ComboWheelFilter(QObject):
+    """Let the surrounding scroll area handle wheels. Popup lists scroll normally."""
+    def eventFilter(self,obj,event):
+        if event.type()==QEvent.Wheel and isinstance(obj,QComboBox):
+            event.ignore()
+            return True
+        return False
+
+
 class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processing,Browsing,Recycle,History,Layers,QMainWindow):
     def __init__(self):
         super().__init__()
+        app=QApplication.instance()
+        if not hasattr(app,'combo_wheel_filter'):
+            app.combo_wheel_filter=ComboWheelFilter(app)
+            app.installEventFilter(app.combo_wheel_filter)
         self.setWindowIcon(QIcon(str(Path(__file__).with_name("branding") / "logo.svg")))
         self.resize(1340,810)
         self.setWindowTitle(ui_text('Labcraft Studio   ·   管理    浏览    绘图'))
@@ -251,7 +264,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         action(0,'检查完整性与重建索引',self.check_storage)
         action(0,'解决数据身份冲突',self.resolve_storage)
         action(0,'查看迁移报告',self.migration_report)
-        action(0,'新建空白绘图',self.blank_plot,'Ctrl+Alt+N')
+        action(0,'新建绘图方案',self.blank_plot,'Ctrl+Alt+N',True)
         self.save_action=action(0,'保存绘图方案',self.save,'Ctrl+S')
         action(0,'保存整个工作区',lambda:self.save())
         action(0,'绘图方案另存为',lambda:self.save(named=True),'Ctrl+Shift+S')
@@ -272,6 +285,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         action(2,'添加横线',lambda:self.guides.add('y'),'Alt+H')
         action(2,'色系',self.choose_palette,'Ctrl+Shift+P',True)
         action(2,'绘图区字号…',self.edit_plot_fonts)
+        action(2,'坐标轴与外边距…',self.edit_plot_spacing)
         action(2,'绘图范围',self.edit_ranges,'Ctrl+R',True)
         action(2,'自适应',self.fit,'Home',True)
         action(0,'导出图形',self.output,'Ctrl+E',True)
@@ -305,8 +319,13 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 item=tools[name] if name in tools else self.undo_action
                 bind_icon(item, icon_name)
                 self.bar.addAction(item)
-        group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('新建 Markdown…','note_plus'),('刷新','refresh')])
+        group('文件',[('导入数据','folder_open'),('新建文件夹','folder_plus'),('新建 Markdown…','note_plus'),
+                     ('新建绘图方案','plot_plus'),('刷新','refresh')])
         group('编辑',[('撤回','undo'),('添加图层','layers_plus')])
+        self.clean_tool=QAction(ui_text('去除宇宙射线 / 异常点…'),self)
+        self.bar.insertAction(tools['添加图层'],self.clean_tool)
+        self.clean_tool.triggered.connect(self.clean_selected)
+        bind_icon(self.clean_tool,'clean_spike')
         bind_icon(lens,'magnifier')
         self.bar.insertAction(tools['添加图层'],lens)
         self.browse_cut=len(self.bar.actions())-1
@@ -315,6 +334,11 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         save_tool=self.bar.addAction(ui_text('保存绘图方案'))
         save_tool.triggered.connect(self.save)
         bind_icon(save_tool,'save')
+        self.template_menu=menus[2].addMenu(ui_text('绘图设置模板'))
+        self.template_menu.aboutToShow.connect(self.populate_templates)
+        save_button=self.bar.widgetForAction(save_tool)
+        save_button.setMenu(self.template_menu)
+        save_button.setPopupMode(QToolButton.MenuButtonPopup)
         bind_icon(tools['工作区布局…'], 'layout_grid')
         self.bar.addAction(tools['工作区布局…'])
         self.bar.addWidget(self.layoutMode)
@@ -416,6 +440,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
                 '  Ctrl+1  浏览模式 · Ctrl+2  分析模式 · Ctrl+T  切换主题\n'
                 '  Ctrl+B  文件浏览器 · Ctrl+Shift+B  右侧面板 · Esc  退出面板最大化\n\n'
                 '分析与绘图：\n'
+                '  Ctrl+Alt+N  新建绘图方案 · F2  重命名图层\n'
                 '  Ctrl+D  添加图层 · Ctrl+Backspace  移除当前图层 · Ctrl+Z  撤回\n'
                 '  Ctrl+R  绘图范围 · Home  自适应 · Ctrl+Shift+P  色系\n'
                 '  Ctrl+Shift+L  工作区布局 · Ctrl+\\  向右拆分 · Ctrl+Shift+\\  向下拆分\n'
@@ -537,7 +562,7 @@ class Window(PlotEditor,AssetActions,PlotCanvas,Recipes,ExperimentInfo,Processin
         if path:
             try:
                 if not path.lower().endswith(('.png','.svg')): path+=('.svg' if 'SVG' in fmt else '.png')
-                pl.export(Path(path),self.plot_data(),self.cfg)
+                pl.export(Path(path),self.plot_data(),self.cfg,panel=self.active_plot)
                 self.record_output(Path(path))
             except Exception as exc: self.warn(exc)
 

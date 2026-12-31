@@ -419,7 +419,7 @@ with tempfile.TemporaryDirectory(dir='.') as prefs, tempfile.TemporaryDirectory(
     assert len(g.lines)==2
     pl.export(root.parent/'guides.svg',w.data(),w.cfg)
     svg=(root.parent/'guides.svg').read_text(encoding='utf8')
-    assert '#9751ac' in svg and '#167b70' not in svg and '2921.125' in svg
+    assert '#9751ac' in svg and '#167b70' not in svg and '2921.12' in svg
     w.layoutMode.setCurrentIndex(0)
     w.stack.setFocus()
     from PySide6.QtTest import QTest

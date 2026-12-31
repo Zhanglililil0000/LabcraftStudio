@@ -13,7 +13,7 @@ from . import plotting as pl, parameter_data as pd
 import numpy as np
 from .catalog import parse_meta
 from .legend import POSITIONS, format_label, legend_position
-from .layers import FixedView, frame_plot
+from .layers import FixedView, SpacedAxis, frame_plot
 from .spectra import read
 from .theme import theme_tokens
 
@@ -115,12 +115,79 @@ class PlotCanvas:
         for plot,view in self.right_views.items():
             view.setGeometry(plot.vb.mapRectToScene(plot.vb.rect()))
 
+    @staticmethod
+    def auto_dual_x(plot,arrays):
+        # Auto X must include curves owned by both independent ViewBoxes.
+        xs=[x[np.isfinite(x)] for x in arrays]
+        spans=[(x.min(),x.max()) for x in xs if x.size]
+        if spans: plot.setXRange(min(lo for lo,_ in spans),max(hi for _,hi in spans))
+
+    def apply_ranges(self):
+        # Replacing a dual-axis scene while the range dialog closes can crash
+        # Qt's next paint. Keep the views, curves and X followers connected.
+        if not self.right_views:
+            return self.draw()
+        plot,right=next(iter(self.right_views.items()))
+        xlim=pl.limits(self.cfg,'x')
+        for curve in self.curve_items.values():
+            x,y,side=curve.range_source
+            xx,yy=pl.visible_points(x,y,xlim,pl.limits(self.cfg,side))
+            curve.setData(xx,yy)
+            if hasattr(curve,'range_bars'):
+                bars,errors=curve.range_bars
+                mask=np.isfinite(xx)&np.isfinite(yy)&np.isfinite(errors)
+                bars.setData(x=xx[mask],y=yy[mask],top=errors[mask],bottom=errors[mask])
+        for item in self.residual_items.values():
+            rx,ry=pl.visible_points(*item.range_source,xlim,None)
+            item.setData(rx,ry)
+        limit=pl.residual_limit((item.range_source for item in self.residual_items.values()),xlim)
+        for strip in self.residual_plots:
+            strip.setYRange(-limit,limit,padding=0)
+        if xlim:
+            plot.setXRange(*xlim,padding=0)
+        else:
+            self.auto_dual_x(plot,(curve.xData for curve in self.curve_items.values()
+                                   if curve.xData is not None))
+        for key,view in (('y',plot.vb),('y2',right)):
+            if bounds:=pl.limits(self.cfg,key):
+                view.setYRange(*bounds,padding=0)
+            else:
+                view.enableAutoRange(axis='y')
+                view.updateAutoRange()
+
     def follow_x(self,source,target):
         # Geometry-based ViewBox links can feed transient layout offsets back
         # into the master range. Only copy data coordinates, in one direction.
         target.sync_x(source,source.viewRange()[0])
         source.sigXRangeChanged.connect(target.sync_x)
         self.range_followers.append((source.sigXRangeChanged,target.sync_x))
+
+    def fit_axis_labels(self):
+        # Align shared axes and residual strips using the widest visible labels.
+        vertical=[]
+        for plot in self.plots+self.residual_plots:
+            bottom=plot.getAxis('bottom')
+            if isinstance(bottom,SpacedAxis) and bottom.extent and bottom.isVisible():
+                self.axis_height=bottom.extent
+                bottom.setHeight(self.axis_height)
+            for edge in ('left','right'):
+                axis=plot.getAxis(edge)
+                if isinstance(axis,SpacedAxis) and axis.isVisible() and axis.extent:
+                    vertical.append(axis)
+        if vertical:
+            self.axis_width=max(axis.extent for axis in vertical)
+            for axis in vertical:
+                axis.setWidth(axis.extent if len(self.plots)==1 and not self.residual_plots else self.axis_width)
+            if self.right_views:
+                for strip in self.residual_plots:
+                    strip.layout.setContentsMargins(1,1,self.axis_width+1,1)
+            if self.cfg['mode']=='上下并排' and len({p.right_only for p in self.plots})>1:
+                for plot in self.plots:
+                    plot.layout.setContentsMargins(self.axis_width if plot.right_only else 0,0,
+                                                  0 if plot.right_only else self.axis_width,0)
+                for strip in self.residual_plots:
+                    strip.layout.setContentsMargins(1,1,self.axis_width+1,1)
+        self.balance_panels()
 
     def balance_panels(self):
         n=len(self.plots)
@@ -178,6 +245,10 @@ class PlotCanvas:
                 item.setText(item.text, color=tokens['plot_empty'])
         for note in self.guides.notes:
             note.refresh_theme()
+        for _,_,line in self.guides.lines:
+            if hasattr(line,'label'):
+                line.label.fill=pg.mkBrush(tokens['plot_bg'])
+                line.label.update()
 
     def draw(self,*,axis_change=False):
         # Switching a Y axis in overlay mode leaves the grid and residual rows
@@ -203,12 +274,23 @@ class PlotCanvas:
         self.residual_plots=[]
         self.residual_rows=0
         self.guides.clear_notes()
-        self.guides.lines.clear()
+        self.guides.clear_lines()
         self.plots=[]
         if not reuse: self.graph.clear()
         sizes=pl.fonts(self.cfg)
+        gaps={k:round(v*self.logicalDpiX()/72) for k,v in pl.spacing(self.cfg).items()}
+        def axes():
+            return {edge:SpacedAxis(edge,gaps[key],self.axis_timer)
+                    for edge,key in (('left','y_title'),('right','y_title'),('bottom','x_title'))
+                    if key in gaps}
+        # The title belongs inside the outer margins, above the graphics view.
+        edges=('left','top','right','bottom')
+        self.layout().setContentsMargins(*(gaps.get(k,0) for k in edges))
+        self.graph.ci.layout.setContentsMargins(*(0 if k in gaps else 9 for k in edges))
         self.axis_width=84+max(0,sizes['ticks']-10)*6+max(0,sizes['axis']-10)*2
         self.axis_height=60+2*(max(0,sizes['axis']-10)+max(0,sizes['ticks']-10))
+        self.axis_width+=gaps.get('y_ticks',5)-5+gaps.get('y_title',10)-10
+        self.axis_height+=gaps.get('x_ticks',2)-2+gaps.get('x_title',10)-10
         axis_style={'font-size':f"{sizes['axis']}pt"}
         legend_size=f"{sizes['legend']}pt"
         tick_font=QFont(self.font())
@@ -258,10 +340,14 @@ class PlotCanvas:
                             plot.vb.enableAutoRange(axis='y')
                     else:
                         plot=self.graph.addPlot(row=self.residual_rows+(i if vertical else 0),col=i if horizontal else 0,
-                                                viewBox=FixedView(),enableMenu=False)
+                                                viewBox=FixedView(),enableMenu=False,axisItems=axes())
+                        plot.vb.sigRangeChanged.connect(self.guides.layout_labels)
+                        plot.vb.sigResized.connect(self.guides.layout_labels)
                     frame_plot(plot)
                     for edge in ('left','right','bottom'):
                         plot.getAxis(edge).setTickFont(tick_font)
+                        key='x_ticks' if edge=='bottom' else 'y_ticks'
+                        if key in gaps: plot.getAxis(edge).setStyle(tickTextOffset=gaps[key])
                         if data.parameters: plot.getAxis(edge).enableAutoSIPrefix(False)
                     self.plots.append(plot)
                     plot.right_only=not horizontal and not dual and side=='right'
@@ -312,10 +398,6 @@ class PlotCanvas:
                         view.setZValue(-1)
                         plot.vb.sigResized.connect(self.align_right)
                         self.align_right()
-                        if not pl.limits(cfg,'x'):
-                            xs=[r[1][np.isfinite(r[1])] for r in data]
-                            spans=[(x.min(),x.max()) for x in xs if x.size]
-                            if spans: plot.setXRange(min(lo for lo,_ in spans),max(hi for _,hi in spans))
                         self.follow_x(plot.vb,view)
                     for axis in ([] if horizontal else sides if dual else [side]):
                         k='y2' if axis=='right' else 'y'
@@ -327,6 +409,10 @@ class PlotCanvas:
                 label=name+(' [R]' if side=='right' else ' [L]') if dual and 'legend_fields' not in cfg else name
                 pen=pg.mkPen(c,width=lw,style=style[ls])
                 opts={}
+                key='y2' if side=='right' else 'y'
+                source=(x,y,key)
+                x,y=pl.visible_points(x,y,pl.limits(cfg,'x'),pl.limits(cfg,key))
+                bars=None
                 if i in data.parameters:
                     param=data.parameters[i]
                     m=param['mapping']
@@ -334,27 +420,32 @@ class PlotCanvas:
                     if m['mode']!='line':
                         opts.update(symbol=m['marker'],symbolSize=m['size'],symbolPen=pg.mkPen(c),
                                     symbolBrush=pg.mkBrush(c) if m['filled'] else pg.mkBrush(None))
-                    mask=np.isfinite(param['error']) & np.isfinite(y)
-                    if mask.any():
+                    mask=np.isfinite(param['error']) & np.isfinite(x) & np.isfinite(y)
+                    if np.isfinite(param['error']).any():
                         err=param['error'][mask]
-                        span=np.ptp(x) or max(1,abs(x[0]))*.01
                         bars=pg.ErrorBarItem(x=x[mask],y=y[mask],top=err,bottom=err,
-                                             beam=span*.022,pen=pg.mkPen(c))
+                                             beam=pl.error_beam(source[0]),pen=pg.mkPen(c))
                         (view if dual and side=='right' else plot).addItem(bars)
                 curve=pg.PlotDataItem(x,y,name=escape(label) if label else None,pen=pen,
                                       autoDownsample=i not in data.parameters,**opts)
+                if dual:
+                    curve.range_source=source
+                    if bars is not None: curve.range_bars=bars,param['error']
                 if dual and side=='right':
                     view.addItem(curve)
                     if plot.legend and label: plot.legend.addItem(curve,escape(label))
                 else: plot.addItem(curve)
                 self.curve_items[visible[i]]=curve
+            if dual and not pl.limits(cfg,'x'):
+                self.auto_dual_x(plot,(curve.xData for curve in self.curve_items.values()
+                                       if curve.xData is not None))
             for row,col,indices in groups:
                 main=self.plots[col]
                 if reuse:
                     strip=old_strips[row]
                     strip.clear()
                 else:
-                    strip=self.graph.addPlot(row=row,col=col,viewBox=FixedView(),enableMenu=False)
+                    strip=self.graph.addPlot(row=row,col=col,viewBox=FixedView(),enableMenu=False,axisItems=axes())
                 self.residual_plots.append(strip)
                 frame_plot(strip)
                 strip.hideAxis('bottom')
@@ -363,6 +454,7 @@ class PlotCanvas:
                 strip.showAxis('right',right)
                 axis='right' if right else 'left'
                 strip.getAxis(axis).setTickFont(tick_font)
+                if 'y_ticks' in gaps: strip.getAxis(axis).setStyle(tickTextOffset=gaps['y_ticks'])
                 strip.getAxis(axis).setWidth(self.axis_width)
                 strip.setLabel(axis,'ΔI',**axis_style)
                 if dual or (vertical and len(sides)>1):
@@ -374,7 +466,10 @@ class PlotCanvas:
                 strip.addLine(y=0,pen=pg.mkPen('#78838e',style=Qt.DashLine))
                 for j in indices:
                     name,x,_,c,ls,lw,_=data[j]
-                    item=strip.plot(data.residual_x[j],data.residuals[j],pen=pg.mkPen(c,width=lw,style=style[ls]))
+                    source=data.residual_x[j],data.residuals[j]
+                    rx,ry=pl.visible_points(*source,pl.limits(cfg,'x'),None)
+                    item=strip.plot(rx,ry,pen=pg.mkPen(c,width=lw,style=style[ls]))
+                    if dual: item.range_source=source
                     item.setToolTip(name)
                     self.residual_items[visible[j]]=item
             self.balance_panels()

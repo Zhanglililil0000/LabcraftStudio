@@ -1,17 +1,65 @@
 from .ui_language import ui_text
 from .history import editing
-from .plotting import fonts
+from .plotting import fonts, guide_layout, guide_position, guide_shift, guide_text
 from .theme import theme_tokens
 import math
 from functools import partial
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QPushButton, QListWidget, QListWidgetItem, QLineEdit, QComboBox,
     QDoubleSpinBox, QLabel, QCheckBox, QColorDialog, QGraphicsTextItem,
     QDialog, QFormLayout, QPlainTextEdit, QSpinBox, QDialogButtonBox)
+
+
+class GuideLabel(pg.TextItem):
+    """Keep every label above all guide strokes, including later siblings."""
+    def __init__(self,view,panel,index,g):
+        self.vertical=g['axis']=='x'
+        super().__init__(anchor=(.5,.5),angle=90 if self.vertical else 0,
+                         color=g['color'],fill=theme_tokens()['plot_bg'])
+        self.setParentItem(view)
+        self.setZValue(10)
+        self.view=view
+        self.panel=panel
+        self.index=index
+        self.movable=not g['lock']
+        self.orthoPos=guide_position(g)
+        self.textItem.document().setDocumentMargin(1)
+        self.setText(guide_text(g['value']))
+        if self.movable:
+            self.setCursor(Qt.SizeVerCursor if g['axis']=='x' else Qt.SizeHorCursor)
+
+    def place(self,pos,cross,width):
+        self.orthoPos=pos
+        length=self.view.height() if self.vertical else self.view.width()
+        center=pos*length+guide_shift(pos,length,width)
+        x,y=(cross,center) if self.vertical else (center,cross)
+        self.setPos(x,self.view.height()-y)
+
+    def hoverEvent(self,event):
+        if self.movable and not event.isExit(): event.acceptDrags(Qt.LeftButton)
+
+    def mouseDragEvent(self,event):
+        if not self.movable or event.button()!=Qt.LeftButton: return
+        event.accept()
+        length=self.view.height() if self.vertical else self.view.width()
+        if length<=0: return
+        if event.isStart():
+            self.panel.list.setCurrentRow(self.index)
+            self.before=self.panel.host.snapshot()
+            self.initial=self.orthoPos
+            self.initial_manual=self.panel.items[self.index].get('label_position')
+        delta=event.scenePos()-event.buttonDownScenePos()
+        offset=-delta.y() if self.vertical else delta.x()
+        self.panel.move_label(self.index,max(0,min(1,self.initial+offset/length)))
+        if event.isFinish():
+            # Dropping at the same fraction can still pin an automatic label.
+            if self.panel.items[self.index].get('label_position')!=self.initial_manual:
+                self.panel.host.remember('移动坐标标签',self.before)
+            self.before=None
 
 
 class Note(QGraphicsTextItem):
@@ -154,6 +202,19 @@ class Guides(QWidget):
         form.addWidget(self.width,1,2,1,2)
         form.addWidget(self.label,2,0,1,2)
         form.addWidget(self.lock,2,2,1,2)
+        self.position_title=QLabel(ui_text('标签位置'))
+        self.position=QDoubleSpinBox()
+        self.position.setRange(0,100)
+        self.position.setDecimals(1)
+        self.position.setSuffix(' %')
+        self.position.setKeyboardTracking(False)
+        self.position.setToolTip(ui_text('竖线从下往上，横线从左往右。也可直接拖动图中的数字。'))
+        self.position.valueChanged.connect(self.position_changed)
+        self.auto_position=QPushButton(ui_text('自动错开'))
+        self.auto_position.clicked.connect(self.reset_position)
+        form.addWidget(self.position_title,3,0)
+        form.addWidget(self.position,3,1,1,2)
+        form.addWidget(self.auto_position,3,3)
         self.edit_note=QPushButton(ui_text('编辑文本…'))
         self.edit_note.clicked.connect(self.edit_text)
         form.addWidget(self.edit_note,0,0,1,3)
@@ -233,7 +294,7 @@ class Guides(QWidget):
         self.editor.setEnabled(i>=0)
         self.edit_note.setVisible(i>=0 and self.items[i]["axis"]=="text")
         if i<0:
-            for widget in (self.axis,self.value,self.style,self.width,self.label):
+            for widget in (self.axis,self.value,self.style,self.width,self.label,self.position_title,self.position,self.auto_position):
                 widget.show()
             self.value.clear()
             return
@@ -241,7 +302,7 @@ class Guides(QWidget):
         self.busy=True
         text=g['axis']=='text'
         self.edit_note.setVisible(text)
-        for widget in (self.axis,self.value,self.style,self.width,self.label):
+        for widget in (self.axis,self.value,self.style,self.width,self.label,self.position_title,self.position,self.auto_position):
             widget.setVisible(not text)
         self.color.setStyleSheet('background:'+g['color']+';color:white')
         if not text:
@@ -251,6 +312,12 @@ class Guides(QWidget):
             self.style.setCurrentIndex(list(self.styles).index(g['style']))
             self.width.setValue(g['width'])
             self.label.setChecked(g['label'])
+            with QSignalBlocker(self.position):
+                pos=next((line.label.orthoPos for _,j,line in self.lines
+                          if j==i and hasattr(line,'label') and 'label_position' not in g),guide_position(g))
+                self.position.setValue(100*pos)
+            self.position.setEnabled(g['label'] and not g['lock'])
+            self.auto_position.setEnabled(self.position.isEnabled() and 'label_position' in g)
         self.lock.setChecked(g['lock'])
         self.busy=False
 
@@ -281,7 +348,60 @@ class Guides(QWidget):
         self.items[i].update(style=list(self.styles)[self.style.currentIndex()],
             width=self.width.value(),label=self.label.isChecked(),lock=self.lock.isChecked())
         self.value.setReadOnly(self.lock.isChecked())
+        self.position.setEnabled(self.label.isChecked() and not self.lock.isChecked())
+        self.auto_position.setEnabled(self.position.isEnabled() and 'label_position' in self.items[i])
         self.paint_lines()
+
+    @editing('移动坐标标签')
+    def position_changed(self,value):
+        i=self.list.currentRow()
+        if i>=0 and self.position.isEnabled() and self.items[i]['axis']!='text':
+            self.move_label(i,value/100)
+
+    def move_label(self,i,pos):
+        self.items[i]['label_position']=pos
+        self.auto_position.setEnabled(True)
+        self.layout_labels()
+
+    @editing('自动错开')
+    def reset_position(self):
+        i=self.list.currentRow()
+        if i<0: return
+        self.items[i].pop('label_position',None)
+        self.auto_position.setEnabled(False)
+        self.layout_labels()
+
+    def layout_labels(self,view=None,*args):
+        if not self.lines: return
+        selected=self.list.currentRow()
+        for plot in self.host.plots:
+            vb=plot.vb
+            if view is not None and view is not vb: continue
+            width,height=vb.width(),vb.height()
+            ranges=vb.viewRange()
+            measured=[]
+            labels={}
+            for owner,i,line in self.lines:
+                if owner is not plot or not hasattr(line,'label'): continue
+                g=self.items[i]
+                vertical=g['axis']=='x'
+                lo,hi=ranges[0 if vertical else 1]
+                if hi==lo: continue
+                cross=(g['value']-lo)/(hi-lo)*(width if vertical else height)
+                rect=line.label.textItem.boundingRect()
+                measured.append((i,g,cross,rect.width(),rect.height()))
+                labels[i]=line.label
+            positions=guide_layout(measured,width,height,4)
+            for i,g,cross,w,_ in measured:
+                label=labels[i]
+                # A clipped label can otherwise leave digits inside the plot
+                # even though the corresponding guide is outside the range.
+                label.setVisible(i in positions)
+                pos=positions.get(i,guide_position(g))
+                label.place(pos,cross,w)
+                if i==selected and plot is self.host.plots[0]:
+                    with QSignalBlocker(self.position):
+                        self.position.setValue(100*pos)
 
     @editing('辅助线')
     def visibility(self,item):
@@ -319,8 +439,11 @@ class Guides(QWidget):
         self.list.item(i).setText(self.caption(g))
         self.value.setText(str(g['value']))
         for _,j,other in self.lines:
-            if j==i and other is not line: other.setValue(g['value'])
+            if j!=i: continue
+            if other is not line: other.setValue(g['value'])
+            if hasattr(other,'label'): other.label.setText(guide_text(g['value']))
         self.busy=False
+        self.layout_labels()
 
     def clear_notes(self):
         for note in self.notes:
@@ -332,11 +455,17 @@ class Guides(QWidget):
             except RuntimeError: pass
         self.notes.clear()
 
-    def paint_lines(self):
-        self.clear_notes()
+    def clear_lines(self):
         for plot,_,line in self.lines:
+            if hasattr(line,'label'):
+                line.label.setParentItem(None)
+                if scene:=line.label.scene(): scene.removeItem(line.label)
             plot.removeItem(line)
         self.lines.clear()
+
+    def paint_lines(self):
+        self.clear_notes()
+        self.clear_lines()
         for panel,plot in enumerate(self.host.plots):
             for i,g in enumerate(self.items):
                 if not g['visible']: continue
@@ -346,10 +475,9 @@ class Guides(QWidget):
                 vertical=g['axis']=='x'
                 pen=pg.mkPen(g['color'],width=g['width'],style=self.styles[g['style']])
                 line=pg.InfiniteLine(pos=g['value'],angle=90 if vertical else 0,
-                    movable=not g['lock'],pen=pen,hoverPen=pg.mkPen(g['color'],width=g['width']+1),
-                    label='{value:.9g}' if g['label'] else None,
-                    labelOpts=dict(position=.85,color=g['color'],fill=(255,255,255,215)))
+                    movable=not g['lock'],pen=pen,hoverPen=pg.mkPen(g['color'],width=g['width']+1))
                 if g['label']:
+                    line.label=GuideLabel(plot.vb,self,i,g)
                     font=self.font()
                     font.setPointSize(fonts(self.host.cfg)['guide'])
                     line.label.setFont(font)
@@ -358,3 +486,4 @@ class Guides(QWidget):
                 line.sigPositionChanged.connect(partial(self.dragged,i))
                 plot.addItem(line,ignoreBounds=True)
                 self.lines.append((plot,i,line))
+        self.layout_labels()
