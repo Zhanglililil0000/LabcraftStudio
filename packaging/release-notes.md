@@ -1,18 +1,17 @@
-## Labcraft Studio 0.37.0
+## Labcraft Studio 0.38.0
 
-- 在项目树多选光谱，右键「对比拟合参数…」，即可在分栏里查看参数表、调整峰序、导出 CSV，或按偏振等字段绘制带误差棒的趋势图。表格和图层共享快照，源记录缺失时保留旧值。
-- 在「编辑 → 首选项 → 绘图」设置拟合曲线采样密度。默认 5 倍，可选择原始点、2 倍、10 倍或自定义点数。画布与图形导出同步，残差仍使用原始点。
-- 图层文件夹可一键显示或隐藏整组曲线和残差。浏览与分析工具栏新增局部放大镜，用滚轮调整倍率，缩到最小后继续向下滚动即可退出。
-- 修复工作区「⋯」菜单的弹出位置。
+- **复用绘图设置**　点击「保存绘图方案」右侧的小箭头，可将字号、坐标范围、图例和外边距等设置按组保存为本机模板，跨项目应用。按 F2 可重命名选中的图层。
+- **调整辅助线标签**　坐标显示两位小数，原始精度保留。相邻标签自动错开，也可拖动数字或输入百分比固定位置。
+- **绘图与导出**　改进双 Y 轴范围调整和撤回。单图导出跟随面板比例，工作区导出适应版面。画布与导出均在范围外断线，残差只跟随 X 范围。修复绘图区重建后立即导出时可能漏掉曲线的问题。
+- **拟合参数 CSV**　可选择每条拟合记录占一行或一列，分别保存数值和误差、附带固定与共享状态，或合并为「值 ± 误差」。
 
-**兼容性**　现有 Storage V2 项目无需迁移。含参数表或参数图的绘图方案使用工作区版本 2，旧版软件无法打开。首次升级默认另存，请保留原方案。
-
-Windows x64 安装版和便携版均未签名。便携版请完整解压后运行 LabcraftStudio.exe。校验值见 SHA256SUMS.txt。
+现有 Storage V2 项目无需迁移。Windows x64 安装版和便携版均未签名。便携版请完整解压后运行 LabcraftStudio.exe。校验值见 SHA256SUMS.txt。
 
 ### Windows x64
 
-Compare saved fits in linked tables and plots, group by metadata, display error bars, and export CSV. Organize layers in folders and inspect details with the magnifier. Fit curves use 5× sampling by default, configurable in Preferences. Residuals still use the measured points. The panel menu now opens at its button.
+- Save selected plot settings as reusable local templates. Press F2 to rename a layer. Adjust axis spacing and margins with a live preview.
+- Guide labels now avoid overlaps automatically. Drag a label to pin it. Displayed coordinates use two decimal places and retain their original precision in the plot plan.
+- Dual-axis range edits and undo keep both axes linked. Figure exports follow the panel aspect ratio. The canvas and exports break lines at excluded samples. Exporting immediately after rebuilding a plot now includes curves on both axes.
+- Export fit parameters with one record per row or column. Choose separate values and errors, include fixed and linked states, or combine values and errors in one cell.
 
-Plans with parameter tables or plots require workspace version 2. Keep a copy of your old plan for earlier versions. No project migration is required.
-
-Both builds are unsigned. Use the per-user installer or extract the entire portable ZIP before launching LabcraftStudio.exe. Verify downloads against SHA256SUMS.txt.
+Storage V2 projects need no migration. Both builds are unsigned. Use the per-user installer or extract the entire portable ZIP before launching LabcraftStudio.exe. Verify downloads against SHA256SUMS.txt.
