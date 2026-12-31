@@ -6,7 +6,7 @@ import sqlite3
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QDialog, QDialogButtonBox,
     QLineEdit, QSpinBox, QMessageBox, QPlainTextEdit, QAbstractItemView,
 )
@@ -16,6 +16,7 @@ from .igor import ordinary_fit
 from .global_fit import function_name, parse_global, projection, summary
 from PySide6.QtWidgets import QInputDialog, QToolButton, QMenu
 from .history import editing
+from .inspector import InspectorPage
 from .spectra import read
 
 
@@ -470,11 +471,11 @@ class ParameterDialog(QDialog):
         super().accept()
 
 
-class FitPanel(QWidget):
+class FitPanel(InspectorPage):
     def __init__(self, host):
         super().__init__()
         self.host = host
-        layout = QVBoxLayout(self)
+        layout = QVBoxLayout(self.widget())
         layout.setContentsMargins(5, 4, 5, 4)
         self.title = QLabel(ui_text("请选择一份光谱"))
         self.title.setTextFormat(Qt.PlainText)

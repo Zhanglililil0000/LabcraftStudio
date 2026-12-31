@@ -8,11 +8,12 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QVBoxLayout,
 )
 from .fit_models import fingerprint
 from .spectra import read
 from .theme import theme_tokens
+from .inspector import InspectorPage
 
 BASELINES = ("常数基线", "线性基线", "零基线")
 
@@ -227,11 +228,11 @@ class SNRDialog(QDialog):
             super().accept()
 
 
-class SNRPanel(QWidget):
+class SNRPanel(InspectorPage):
     def __init__(self,host):
         super().__init__()
         self.host=host
-        layout=QVBoxLayout(self)
+        layout=QVBoxLayout(self.widget())
         layout.setContentsMargins(6,4,6,4)
         row=QHBoxLayout()
         self.columns=[]

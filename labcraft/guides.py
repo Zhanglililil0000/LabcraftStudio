@@ -1,5 +1,6 @@
 from .ui_language import ui_text
 from .history import editing
+from .inspector import InspectorPage
 from .plotting import fonts, guide_layout, guide_position, guide_shift, guide_text
 from .theme import theme_tokens
 import math
@@ -148,7 +149,7 @@ class TextDialog(QDialog):
         form.addRow(buttons)
 
 
-class Guides(QWidget):
+class Guides(InspectorPage):
     styles={'--':Qt.DashLine,'-':Qt.SolidLine,':':Qt.DotLine,'-.':Qt.DashDotLine}
 
     def __init__(self,window):
@@ -157,7 +158,7 @@ class Guides(QWidget):
         self.lines=[]
         self.notes=[]
         self.busy=False
-        layout=QVBoxLayout(self)
+        layout=QVBoxLayout(self.widget())
         buttons=QHBoxLayout()
         for title,axis in [('＋ 竖线  X','x'),('＋ 横线  Y','y')]:
             button=QPushButton(ui_text(title))

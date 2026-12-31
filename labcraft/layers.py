@@ -1,5 +1,6 @@
 from .ui_language import ui_message, ui_text
 from .history import editing
+from .inspector import InspectorPage
 from .layer_tree import LayerTree, LayerFolders
 from .catalog import parse_meta
 import math
@@ -156,8 +157,8 @@ class Layers(LayerFolders):
         right.setMaximumWidth(510)
         split.addWidget(right)
         right.setSizes([265,520])
-        tab=QWidget()
-        box=QVBoxLayout(tab)
+        tab=InspectorPage()
+        box=QVBoxLayout(tab.widget())
         box.setContentsMargins(6,5,6,5)
         self.tabs.addTab(tab,ui_text('图层'))
         tab.setObjectName("layerPanel")
@@ -272,8 +273,8 @@ class Layers(LayerFolders):
         self.residual_toggle.hide()
         self.residual_mode.hide()
         box.addWidget(self.editor)
-        axes=QWidget()
-        form=QFormLayout(axes)
+        axes=InspectorPage()
+        form=QFormLayout(axes.widget())
         form.setVerticalSpacing(4)
         form.setRowWrapPolicy(QFormLayout.WrapAllRows)
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
